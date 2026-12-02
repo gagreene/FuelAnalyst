@@ -344,12 +344,90 @@ def test_other_species_of_unknown_group_gets_the_average_over_all_species_of_the
         result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
     assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
     assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(expected)
-    # an unknown group joins no group total, and keeps its group label
-    assert all(result.loc[0, column] == 0 for column in ('herb_forb_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2'))
+    # an unknown group keeps its group label; its biomass goes to the group totals (see the split tests below)
     assert result.loc[0, 'pc_species_1_label'] == '[Unknown] OTHER - LEAC'
     estimated = _species_warnings(caplog, 'plant_species_other_estimated')
     assert len(estimated) == 1 and "'LEAC'" in estimated[0].message and 'group is unknown' in estimated[0].message
     assert not _species_warnings(caplog, 'plant_species_not_in_table')
+
+
+def _expected_unknown_parts(pct, height):
+    """Each group's part of the Unknown estimate, computed from the CSV: the group's biomass sum over all species."""
+    table = _species_table()
+    with_series = table[table['pl_code'].notna()]
+    return {group: sum(_get_photoload_biomass(code, pct, height)
+                       for code in with_series.loc[with_series['func_group'] == group, 'pl_code']) / len(with_series)
+            for group in ('Grass', 'Herb/Forb', 'Shrub')}
+
+
+def test_unknown_group_biomass_is_split_across_grass_herb_forb_and_shrub_by_contribution():
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    parts = _expected_unknown_parts(50.0, 10.0)
+    assert all(part > 0 for part in parts.values())
+    assert result.loc[0, 'grass_kgpm2'] == pytest.approx(parts['Grass'])
+    assert result.loc[0, 'herb_forb_kgpm2'] == pytest.approx(parts['Herb/Forb'])
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(parts['Shrub'])
+    # herbs are the grass and the herb and forb parts
+    assert result.loc[0, 'herbs_kgpm2'] == pytest.approx(parts['Grass'] + parts['Herb/Forb'])
+    # mosses, lichens, and trees have zero biomass, so the parts add up to the estimate and nothing is lost or counted twice
+    assert (result.loc[0, 'grass_kgpm2'] + result.loc[0, 'herb_forb_kgpm2'] + result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(result.loc[0, 'pc_species_1_kgpm2']))
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(result.loc[0, 'pc_species_1_kgpm2'])
+    # proportional to the contribution of each group: ratios of the totals equal ratios of the group sums
+    assert (result.loc[0, 'grass_kgpm2'] / result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(parts['Grass'] / parts['Shrub']))
+    # its cover and height are not given to any group
+    assert result.loc[0, 'bryoid_pct_total'] == 0 and result.loc[0, 'grass_pct_total'] == 0
+    assert result.loc[0, 'herb_forb_pct_total'] == 0 and result.loc[0, 'shrubs_pct_total'] == 0
+
+
+def test_unknown_group_split_adds_to_the_group_totals_of_listed_species():
+    # a listed grass (FESC) and an Unknown species in one plot: the grass total is the listed grass plus the grass part
+    frame = _species_frame(['FESC', 'OTHER'])
+    frame['pc_species_2_other'] = 'LEAC'
+    frame['pc_species_2_other_group'] = 'Unknown'
+    frame['pc_species_1_other_group'] = None
+    combined, _ = _process_top_five_spp(frame)
+    listed = combined.loc[0, 'pc_species_1_kgpm2']
+    parts = _expected_unknown_parts(50.0, 10.0)
+    assert combined.loc[0, 'grass_kgpm2'] == pytest.approx(listed + parts['Grass'])
+    assert combined.loc[0, 'shrubs_kgpm2'] == pytest.approx(parts['Shrub'])
+
+
+@pytest.mark.parametrize('group', ['Unknown', 'Shrub', 'Herb/Forb'])
+@pytest.mark.parametrize('typed_name', ['Mystery Grass', 'Moss campion', 'Herb robert', 'Shrub rose'])
+def test_a_typed_species_name_never_changes_the_group_totals(group, typed_name):
+    # the group totals read the bracketed group of the label, not the name a crew typed with OTHER
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other=typed_name, other_group=group))
+    biomass = result.loc[0, 'pc_species_1_kgpm2']
+    assert biomass > 0
+    if group == 'Unknown':
+        parts = _expected_unknown_parts(50.0, 10.0)
+        expected = {'grass_kgpm2': parts['Grass'], 'herb_forb_kgpm2': parts['Herb/Forb'],
+                    'shrubs_kgpm2': parts['Shrub'], 'herbs_kgpm2': parts['Grass'] + parts['Herb/Forb']}
+    else:
+        in_group = {'Herb/Forb': 'herb_forb_kgpm2', 'Shrub': 'shrubs_kgpm2'}[group]
+        expected = {column: (biomass if column == in_group or (column == 'herbs_kgpm2' and group == 'Herb/Forb') else 0)
+                    for column in ('herb_forb_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2', 'herbs_kgpm2')}
+    for column, value in expected.items():
+        assert result.loc[0, column] == pytest.approx(value), column
+    assert result.loc[0, 'bryoid_pct_total'] == 0
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(biomass)
+
+
+def test_unknown_group_warning_counts_the_species_it_averages(monkeypatch, caplog):
+    # a customized table without func_group still averages over every species with a series, and says how many
+    table = pd.DataFrame({'name': ['ACCA', 'NEWW', 'NOSR'],
+                          'label': ["[Herb/Forb] ACCA - deer's foot", '[Shrub] NEWW - new species',
+                                    '[Shrub] NOSR - no series'],
+                          'pl_code': ['ARLA', 'AMAL', np.nan]})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    expected = np.mean([_get_photoload_biomass(code, 50.0, 10.0) for code in ('ARLA', 'AMAL')])
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and 'all 2 species' in estimated[0].message
 
 
 def test_unknown_group_average_lies_between_the_group_averages():

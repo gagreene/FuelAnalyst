@@ -42,8 +42,9 @@ estimate. To add a species:
    Survey123 form builds its species list from that copy, so the two files must stay identical, and
    the form must be republished before field crews can select the new species. If the new row has a
    `func_group` value that no other row has, also add it to the `list_plant_func_group` choices on the
-   form's `choices` sheet: that list is the unique `func_group` values except `Tree`, which the form offers
-   when a crew selects `OTHER`, and a test fails until the two match.
+   form's `choices` sheet: that list is the unique `func_group` values except `Tree`, plus `Unknown` (the choice for
+   a crew that cannot say which group an `OTHER` species belongs to), which the form offers when a crew selects
+   `OTHER`, and a test fails until the two match.
 3. Pass the full test suite. `tests/unit/test_plants_regen.py` checks that names are unique, every
    species has a series with an equation and a label that starts with a valid group, that the two
    non-species rows are present, that the form copy is identical, and that the form's functional-group

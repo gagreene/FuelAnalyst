@@ -21,6 +21,8 @@ _OTHER_SPECIES_CODE = 'OTHER'
 _NOT_SPECIES = (_NO_SPECIES_CODE, _OTHER_SPECIES_CODE)    # table rows that are Survey123 form values, not species
 #: Functional group the Survey123 form offers when the crew cannot say which group an OTHER species belongs to.
 _UNKNOWN_GROUP = 'Unknown'
+#: Functional groups with their own biomass total that an Unknown-group estimate is split across.
+_SPLIT_GROUPS = ('Grass', 'Herb/Forb', 'Shrub')
 #: PhotoLoad series that _get_photoload_biomass() can evaluate (MOSS and TREE give zero biomass).
 _PHOTOLOAD_CODES = ('AMAL', 'ARLA', 'CARU', 'FESC', 'MARE', 'MOSS', 'SYAL', 'TREE', 'VAGL', 'VASC', 'XETE')
 
@@ -280,7 +282,8 @@ def _log_other_species_estimated(
     :param estimated: Boolean Series that is True for the rows estimated from a group average.
     :param name: Series of the alternate species names entered with OTHER (blank when none was entered).
     :param group: Series of the functional groups chosen with OTHER.
-    :param group_sizes: Number of species of each functional group in plant_photoload.csv.
+    :param group_sizes: Number of species with a PhotoLoad series in each functional group of plant_photoload.csv,
+        and under 'Unknown' the number over all groups (the species averaged for each choice).
     :return: None. Writes warnings to the module logger, keyed by unique_id when that column exists.
     """
     def pool(chosen: str) -> str:
@@ -291,7 +294,7 @@ def _log_other_species_estimated(
         :return: Text such as 'the 88 Shrub species' or 'all 330 species (the group is unknown, ...)'.
         """
         if chosen == _UNKNOWN_GROUP:
-            return f"all {sum(group_sizes.values())} species (the group is unknown, so every functional group counts)"
+            return f"all {group_sizes[_UNKNOWN_GROUP]} species (the group is unknown, so every functional group counts)"
         return f"the {group_sizes[chosen]} {chosen} species"
 
     for idx in df.index[estimated]:
@@ -432,7 +435,8 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     that is not in the table is estimated from the functional group chosen with it (pc_species_N_other_group): its
     biomass is the average, over the species of that group in the table, of each species' equation at the recorded
     cover and height, and the species counts in that group. The group 'Unknown' averages over every species of the
-    table, and the species then counts in no group total (only in the total surface plant biomass).
+    table, and the estimate is split across the grass, herb and forb, and shrub totals in proportion to what each
+    group contributed to that average (its cover and height count in no group).
     Fuel-bed depth weights valid recorded species by cover after normalization; missing
     or nonfinite heights/covers and negative heights are excluded from both sums.
     A measured zero height contributes zero; no usable species yields missing depth.
@@ -470,8 +474,11 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     pl_code_map = plant_photoload_df['pl_code'].to_dict()
     label_map = plant_photoload_df['label'].to_dict()
     species_names = set(plant_photoload_df.index) - set(_NOT_SPECIES)
-    group_sizes = (plant_photoload_df['func_group'].value_counts().to_dict()
-                   if 'func_group' in plant_photoload_df.columns else {})
+    # Species averaged by an estimate are the rows with a PhotoLoad series, so count those rows (a table without a
+    # func_group column can still be averaged over all species with 'Unknown')
+    with_series = plant_photoload_df[plant_photoload_df['pl_code'].notna()]
+    group_sizes = (with_series['func_group'].value_counts().to_dict() if 'func_group' in with_series.columns else {})
+    group_sizes[_UNKNOWN_GROUP] = len(with_series)
 
     fuel_bed_ht_wtd = pd.Series(0.0, index=df.index)
     fuel_bed_pct_total = pd.Series(0.0, index=df.index)
@@ -486,7 +493,7 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
         alt_group = (df[f'pc_species_{x}_other_group'].astype('string').str.strip()
                      if f'pc_species_{x}_other_group' in df.columns else pd.Series(pd.NA, index=df.index, dtype='string'))
         estimated = (other & ~alt_name.isin(species_names)
-                     & alt_group.isin([g for g in group_sizes if pd.notna(g)] + [_UNKNOWN_GROUP])).fillna(False).astype(bool)
+                     & alt_group.isin([g for g in group_sizes if pd.notna(g)])).fillna(False).astype(bool)
         no_name = alt_name.isna() | (alt_name.astype(str).str.strip() == '')
 
         # Assign alternate code if species classified as OTHER (an OTHER that cannot be identified or estimated with no
@@ -525,12 +532,17 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
         _log_other_species_estimated(df, x, estimated, alt_name, alt_group, group_sizes)
         if estimated.any():
             df[f'pc_species_{x}_kgpm2'] = df[f'pc_species_{x}_kgpm2'].astype(float)
+        # An Unknown-group estimate is split across the grass, herb and forb, and shrub totals in proportion to what
+        # each group contributed to the average
+        unknown_parts = {group: pd.Series(0.0, index=df.index) for group in _SPLIT_GROUPS}
         for group in alt_group[estimated].unique():
             rows = estimated & (alt_group == group)
-            df.loc[rows, f'pc_species_{x}_kgpm2'] = _group_mean_biomass(
-                plant_photoload_df, group, df.loc[rows, f'pc_species_{x}_pct'].to_numpy(dtype=float),
-                df.loc[rows, f'pc_species_{x}_ht'].to_numpy(dtype=float)
-            )
+            pct = df.loc[rows, f'pc_species_{x}_pct'].to_numpy(dtype=float)
+            ht = df.loc[rows, f'pc_species_{x}_ht'].to_numpy(dtype=float)
+            df.loc[rows, f'pc_species_{x}_kgpm2'] = _group_mean_biomass(plant_photoload_df, group, pct, ht)
+            if group == _UNKNOWN_GROUP:
+                for split_group, part in _unknown_group_parts(plant_photoload_df, pct, ht).items():
+                    unknown_parts[split_group].loc[rows] = part
 
         # Add species biomass to total surface plant biomass
         df['pc_species_kgpm2'] += df[f'pc_species_{x}_kgpm2']
@@ -556,9 +568,14 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
         df['fuel_bed_ht_wtd'] = fuel_bed_ht_wtd
         df['fuel_bed_pct_total'] = fuel_bed_pct_total
 
+        # The functional group of a species is the bracketed prefix of its label, "[Group] CODE - name". Search only that
+        # prefix: the rest of the label can hold text a crew typed (an OTHER name such as "Mystery Grass"), which must
+        # not move the species into another group
+        label_group = df[f'pc_species_{x}_label'].str.extract(r'^\[([^\]]*)\]')[0]
+
         # PROCESS MOSS/BRYOPHYTE
         # Generate a mask for species that are mosses or bryophytes
-        moss_bryo_mask = df[f'pc_species_{x}_label'].str.contains('Moss', na=False)
+        moss_bryo_mask = label_group.str.contains('Moss', na=False)
         # Get total biomass of moss/bryophyte species
         df['bryoid_kgpm2'] += np.where(moss_bryo_mask, 0, 0)  # Mosses currently have no Photoload biomass equations
         # Get total percent cover of moss/bryophyte species
@@ -568,9 +585,9 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
 
         # PROCESS GRASS
         # Generate a mask for species that are grasses/graminoids
-        grass_mask = df[f'pc_species_{x}_label'].str.contains('Grass', na=False)
+        grass_mask = label_group.str.contains('Grass', na=False)
         # Get total biomass of grass species
-        df['grass_kgpm2'] += np.where(grass_mask, df[f'pc_species_{x}_kgpm2'], 0)
+        df['grass_kgpm2'] += np.where(grass_mask, df[f'pc_species_{x}_kgpm2'], 0) + unknown_parts['Grass']
         # Get grass percent cover
         df['grass_pct_total'] += np.where(grass_mask, df[f'pc_species_{x}_pct'], 0)
         # Get grass height weighted by percent cover
@@ -578,9 +595,9 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
 
         # PROCESS HERBS & FORBS
         # Generate a mask for species that are herbs or forbs
-        herb_forb_mask = df[f'pc_species_{x}_label'].str.contains('Herb', na=False)
+        herb_forb_mask = label_group.str.contains('Herb', na=False)
         # Get total biomass of herb & forb species
-        df['herb_forb_kgpm2'] += np.where(herb_forb_mask, df[f'pc_species_{x}_kgpm2'], 0)
+        df['herb_forb_kgpm2'] += np.where(herb_forb_mask, df[f'pc_species_{x}_kgpm2'], 0) + unknown_parts['Herb/Forb']
         # Get herb & forb percent cover
         df['herb_forb_pct_total'] += np.where(herb_forb_mask, df[f'pc_species_{x}_pct'], 0)
         # Get herb & forb height weighted by percent cover
@@ -588,9 +605,10 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
 
         # PROCESS ALL HERBACEOUS PLANTS
         # Generate a mask for species that are herbs or grasses
-        herb_mask = df[f'pc_species_{x}_label'].str.contains('Herb|Grass', na=False)
+        herb_mask = label_group.str.contains('Herb|Grass', na=False)
         # Get total biomass of herb species (+ grass)
-        df['herbs_kgpm2'] += np.where(herb_mask, df[f'pc_species_{x}_kgpm2'], 0)
+        df['herbs_kgpm2'] += (np.where(herb_mask, df[f'pc_species_{x}_kgpm2'], 0)
+                              + unknown_parts['Grass'] + unknown_parts['Herb/Forb'])
         # Get herb percent cover
         df['herbs_pct_total'] += np.where(herb_mask, df[f'pc_species_{x}_pct'], 0)
         # Get herb height weighted by percent cover
@@ -598,9 +616,9 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
 
         # PROCESS SHRUBS
         # Generate a mask for species that are shrubs
-        shrub_mask = df[f'pc_species_{x}_label'].str.contains('Shrub', na=False)
+        shrub_mask = label_group.str.contains('Shrub', na=False)
         # Get total biomass of shrub species
-        df['shrubs_kgpm2'] += np.where(shrub_mask, df[f'pc_species_{x}_kgpm2'], 0)
+        df['shrubs_kgpm2'] += np.where(shrub_mask, df[f'pc_species_{x}_kgpm2'], 0) + unknown_parts['Shrub']
         # Get shrub percent cover
         df['shrubs_pct_total'] += np.where(shrub_mask, df[f'pc_species_{x}_pct'], 0)
         # Get shrub height weighted by percent cover
@@ -619,6 +637,34 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     ]
 
     return df, keep_columns
+
+
+def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
+    """
+    Split the biomass estimated for an Unknown-group species into the grass, herb and forb, and shrub totals.
+
+    The Unknown estimate is the average over every species of plant_photoload.csv that has a PhotoLoad series, so it is
+    the sum of the biomass of all those species divided by their number. The part of one functional group is the sum
+    of the biomass of that group's species divided by the same number, which makes the parts proportional to what each
+    group contributed to the estimate. The parts add up to the estimate when the remaining groups (mosses and lichens,
+    and trees) have zero biomass, which is the case for all of them. Without a func_group column there is no split.
+
+    :param table_df: Species table with pl_code and, to split, func_group columns.
+    :param pct_cover: Observed cover as a percentage, as an array.
+    :param height: Observed height in centimetres, as an array.
+    :return: Dictionary of the groups 'Grass', 'Herb/Forb', and 'Shrub' to the part of the estimate (kg/m2) each
+        contributes, as arrays aligned with the inputs.
+    """
+    parts = {group: np.zeros(np.shape(pct_cover), dtype=float) for group in _SPLIT_GROUPS}
+    if 'func_group' not in table_df.columns:
+        return parts
+    with_series = table_df[table_df['pl_code'].notna()]
+    for group in _SPLIT_GROUPS:
+        series = with_series.loc[with_series['func_group'] == group, 'pl_code'].value_counts()
+        for code, count in series.items():
+            parts[group] = parts[group] + count * np.asarray(_get_photoload_biomass(code, pct_cover, height), dtype=float)
+        parts[group] = parts[group] / len(with_series)
+    return parts
 
 
 def process_plants_regen(in_folder: 'str | table_reader.FormSource', out_folder: str) -> tuple[pd.DataFrame, list]:
