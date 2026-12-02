@@ -19,6 +19,8 @@ logger = logging.getLogger(__name__)
 _NO_SPECIES_CODE = 'NO_SPP'
 _OTHER_SPECIES_CODE = 'OTHER'
 _NOT_SPECIES = (_NO_SPECIES_CODE, _OTHER_SPECIES_CODE)    # table rows that are Survey123 form values, not species
+#: Functional group the Survey123 form offers when the crew cannot say which group an OTHER species belongs to.
+_UNKNOWN_GROUP = 'Unknown'
 #: PhotoLoad series that _get_photoload_biomass() can evaluate (MOSS and TREE give zero biomass).
 _PHOTOLOAD_CODES = ('AMAL', 'ARLA', 'CARU', 'FESC', 'MARE', 'MOSS', 'SYAL', 'TREE', 'VAGL', 'VASC', 'XETE')
 
@@ -238,15 +240,19 @@ def _group_mean_biomass(table_df: pd.DataFrame, group: str, pct_cover, height):
 
     Each species of the group is evaluated with its own PhotoLoad series equation (so a series that many species use
     counts once per species), and the biomass values are averaged. A group of mosses and lichens has no biomass
-    equations and averages to zero.
+    equations and averages to zero. The group 'Unknown' averages over every species of the table, whatever its group
+    (mosses, lichens, and trees count as zero biomass).
 
     :param table_df: Species table with func_group and pl_code columns.
-    :param group: Functional group name, as in the func_group column (for example 'Herb/Forb').
+    :param group: Functional group name, as in the func_group column (for example 'Herb/Forb'), or 'Unknown'.
     :param pct_cover: Observed cover as a percentage, scalar or array.
     :param height: Observed height in centimetres, scalar or array.
     :return: Average biomass in kilograms per square metre, as an array aligned with the inputs.
     """
-    series = table_df.loc[(table_df['func_group'] == group) & table_df['pl_code'].notna(), 'pl_code'].value_counts()
+    in_group = table_df['pl_code'].notna()
+    if group != _UNKNOWN_GROUP:
+        in_group &= table_df['func_group'] == group
+    series = table_df.loc[in_group, 'pl_code'].value_counts()
     total = np.zeros(np.shape(pct_cover), dtype=float)
     for code, count in series.items():
         total = total + count * np.asarray(_get_photoload_biomass(code, pct_cover, height), dtype=float)
@@ -277,12 +283,23 @@ def _log_other_species_estimated(
     :param group_sizes: Number of species of each functional group in plant_photoload.csv.
     :return: None. Writes warnings to the module logger, keyed by unique_id when that column exists.
     """
+    def pool(chosen: str) -> str:
+        """
+        Describe the species averaged for a chosen functional group.
+
+        :param chosen: Functional group chosen with OTHER, or 'Unknown'.
+        :return: Text such as 'the 88 Shrub species' or 'all 330 species (the group is unknown, ...)'.
+        """
+        if chosen == _UNKNOWN_GROUP:
+            return f"all {sum(group_sizes.values())} species (the group is unknown, so every functional group counts)"
+        return f"the {group_sizes[chosen]} {chosen} species"
+
     for idx in df.index[estimated]:
         entered = name[idx] if isinstance(name[idx], str) and name[idx].strip() else None
         who = f"'{entered}'" if entered else 'with no name'
         logger.warning(
             f"Plant species {species_number} is recorded as OTHER {who}, which is not in plant_photoload.csv, so its "
-            f"biomass is the average of the {group_sizes[group[idx]]} {group[idx]} species of the table at its cover "
+            f"biomass is the average of {pool(group[idx])} in the table at its cover "
             "and height. Add the species to plant_photoload.csv to replace this estimate.",
             extra={
                 'unique_id': df.loc[idx, 'unique_id'] if 'unique_id' in df.columns else idx,
@@ -414,7 +431,8 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     'NO_SPP' (no further species) contributes zero biomass and no cover or height. A species recorded as 'OTHER'
     that is not in the table is estimated from the functional group chosen with it (pc_species_N_other_group): its
     biomass is the average, over the species of that group in the table, of each species' equation at the recorded
-    cover and height, and the species counts in that group.
+    cover and height, and the species counts in that group. The group 'Unknown' averages over every species of the
+    table, and the species then counts in no group total (only in the total surface plant biomass).
     Fuel-bed depth weights valid recorded species by cover after normalization; missing
     or nonfinite heights/covers and negative heights are excluded from both sums.
     A measured zero height contributes zero; no usable species yields missing depth.
@@ -468,7 +486,7 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
         alt_group = (df[f'pc_species_{x}_other_group'].astype('string').str.strip()
                      if f'pc_species_{x}_other_group' in df.columns else pd.Series(pd.NA, index=df.index, dtype='string'))
         estimated = (other & ~alt_name.isin(species_names)
-                     & alt_group.isin([g for g in group_sizes if pd.notna(g)])).fillna(False).astype(bool)
+                     & alt_group.isin([g for g in group_sizes if pd.notna(g)] + [_UNKNOWN_GROUP])).fillna(False).astype(bool)
         no_name = alt_name.isna() | (alt_name.astype(str).str.strip() == '')
 
         # Assign alternate code if species classified as OTHER (an OTHER that cannot be identified or estimated with no

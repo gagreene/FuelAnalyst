@@ -238,9 +238,9 @@ species) and `OTHER` are rows of the table that are not species, with no series 
 builds its species choices from the file. `NO_SPP` adds zero biomass, and any cover or height entered with it is
 ignored; it is not warned about, and neither are empty entries. When a crew selects `OTHER`, the form also asks for
 the species name (`pc_species_N_other`) and its functional group (`pc_species_N_other_group`, a choice from the
-unique `func_group` values of the table except `Tree`). An `OTHER` species whose name is not in the table (or has no
+unique `func_group` values of the table except `Tree`, plus `Unknown`). An `OTHER` species whose name is not in the table (or has no
 name) and that has a valid group is estimated: its biomass is the average, over all table species of that group, of
-each species' own PhotoLoad series equation at the recorded cover and height, and it counts in that group's totals
+each species' own PhotoLoad series equation at the recorded cover and height (for `Unknown`, over every table species of every group, and it then counts in no group total), and it counts in that group's totals
 (label `[Group] OTHER - name`). Each such plot logs a `plant_species_other_estimated` warning. A group of mosses and
 lichens averages to zero. An `OTHER` name that is in the table uses the table row; a missing or unknown group keeps
 zero biomass and the `plant_species_not_in_table` warning. See `docs/CONTRIBUTION_PROCEDURES.md` > Updating plant_photoload.csv and tree_parameters.csv.

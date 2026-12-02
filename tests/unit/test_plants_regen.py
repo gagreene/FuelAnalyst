@@ -335,6 +335,29 @@ def test_other_species_not_in_the_table_gets_the_average_of_its_functional_group
     assert not _species_warnings(caplog, 'plant_species_not_in_table')
 
 
+def test_other_species_of_unknown_group_gets_the_average_over_all_species_of_the_table(caplog):
+    table = _species_table()
+    codes = table.loc[table['pl_code'].notna(), 'pl_code']
+    expected = float(np.mean([_get_photoload_biomass(code, 50.0, 10.0) for code in codes]))
+    assert expected > 0
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(expected)
+    # an unknown group joins no group total, and keeps its group label
+    assert all(result.loc[0, column] == 0 for column in ('herb_forb_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2'))
+    assert result.loc[0, 'pc_species_1_label'] == '[Unknown] OTHER - LEAC'
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and "'LEAC'" in estimated[0].message and 'group is unknown' in estimated[0].message
+    assert not _species_warnings(caplog, 'plant_species_not_in_table')
+
+
+def test_unknown_group_average_lies_between_the_group_averages():
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    means = [_expected_group_mean(g, 50.0, 10.0) for g in ('Herb/Forb', 'Grass', 'Shrub', 'Moss/Lichen')]
+    assert min(means) <= result.loc[0, 'pc_species_1_kgpm2'] <= max(means)
+
+
 def test_other_species_group_averages_follow_the_species_of_each_group():
     # Grass (FESC, CARU, XETE), herb/forb (almost all ARLA), and shrub (AMAL, SYAL, VAGL, MARE, VASC, ARLA) differ
     means = {g: _expected_group_mean(g, 50.0, 10.0) for g in ('Herb/Forb', 'Grass', 'Shrub')}
@@ -557,5 +580,6 @@ def test_form_functional_group_choices_are_the_species_table_groups_except_tree(
     # Survey123 cannot filter a file to unique values, so the choices are written into the form; this keeps them in step.
     # Tree is deliberately not offered: a tree that is not in the list belongs in the tree forms, not the plant cover.
     choices = [r for r in _form_sheet('choices') if r['list_name'] == 'list_plant_func_group']
-    assert {r['name'] for r in choices} == set(_species_table()['func_group'].dropna()) - {'Tree'}
+    # 'Unknown' is the extra choice for a crew that cannot say which group a species belongs to
+    assert {r['name'] for r in choices} == (set(_species_table()['func_group'].dropna()) - {'Tree'}) | {'Unknown'}
     assert all(r['name'] == r['label'] for r in choices)
