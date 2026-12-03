@@ -435,6 +435,45 @@ def test_unknown_group_split_falls_back_to_the_label_group_when_func_group_is_mi
             == pytest.approx(total))
 
 
+@pytest.mark.parametrize('padding', [' ', ' Shrub ', 'Shrub	'])
+def test_padded_or_blank_func_group_still_gets_its_share_from_the_label(monkeypatch, padding):
+    table = pd.DataFrame({'name': ['NEWW'], 'label': ['[Shrub] NEWW - new species'], 'func_group': [padding],
+                          'pl_code': ['AMAL']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    total = result.loc[0, 'pc_species_1_kgpm2']
+    assert total == pytest.approx(_get_photoload_biomass('AMAL', 50.0, 10.0)) and total > 0
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(total)
+    assert result.loc[0, 'grass_kgpm2'] == 0 and result.loc[0, 'herb_forb_kgpm2'] == 0
+
+
+@pytest.mark.parametrize('group', ['Unknown', 'Shrub'])
+def test_a_mistyped_series_code_is_not_averaged_and_never_gives_nan(monkeypatch, caplog, group):
+    # TYPO has no equation: the row is left out of the count and the average, and the remaining rows are used
+    table = pd.DataFrame({'name': ['GOOD', 'BAD'], 'label': ['[Shrub] GOOD - good', '[Shrub] BAD - mistyped'],
+                          'func_group': ['Shrub', 'Shrub'], 'pl_code': ['AMAL', 'TYPO']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group=group))
+    expected = _get_photoload_biomass('AMAL', 50.0, 10.0)
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(expected)
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and ' 1 ' in estimated[0].message
+
+
+def test_a_table_with_only_mistyped_series_codes_adds_no_biomass_and_is_reported(monkeypatch, caplog):
+    table = pd.DataFrame({'name': ['BAD'], 'label': ['[Shrub] BAD - mistyped'], 'func_group': ['Shrub'],
+                          'pl_code': ['TYPO']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_kgpm2'] == 0 and result.loc[0, 'shrubs_kgpm2'] == 0
+    assert not _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(_species_warnings(caplog, 'plant_species_not_in_table')) == 1
+
+
 def test_unknown_group_with_no_species_series_adds_no_biomass_and_is_reported(monkeypatch, caplog):
     # nothing to average: no NaN totals, the OTHER species keeps the existing "not in the table" warning
     table = pd.DataFrame({'name': ['ACCA'], 'label': ["[Herb/Forb] ACCA - deer's foot"],

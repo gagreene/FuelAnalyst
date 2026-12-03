@@ -251,7 +251,7 @@ def _group_mean_biomass(table_df: pd.DataFrame, group: str, pct_cover, height):
     :param height: Observed height in centimetres, scalar or array.
     :return: Average biomass in kilograms per square metre, as an array aligned with the inputs.
     """
-    in_group = table_df['pl_code'].notna()
+    in_group = table_df['pl_code'].isin(_PHOTOLOAD_CODES)
     if group != _UNKNOWN_GROUP:
         in_group &= table_df['func_group'] == group
     series = table_df.loc[in_group, 'pl_code'].value_counts()
@@ -476,9 +476,9 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     pl_code_map = plant_photoload_df['pl_code'].to_dict()
     label_map = plant_photoload_df['label'].to_dict()
     species_names = set(plant_photoload_df.index) - set(_NOT_SPECIES)
-    # Species averaged by an estimate are the rows with a PhotoLoad series, so count those rows; a group with none (or a
-    # table with no series at all) cannot be estimated, and its OTHER species adds no biomass and is reported
-    with_series = plant_photoload_df[plant_photoload_df['pl_code'].notna()]
+    # Species averaged by an estimate are the rows with a series that has an equation (_PHOTOLOAD_CODES, so a mistyped
+    # code is not averaged), so count those rows; a group with none (or a table with no usable series) cannot be estimated, and its OTHER species adds no biomass and is reported
+    with_series = plant_photoload_df[plant_photoload_df['pl_code'].isin(_PHOTOLOAD_CODES)]
     group_sizes = with_series['func_group'].value_counts().to_dict()
     if len(with_series):
         group_sizes[_UNKNOWN_GROUP] = len(with_series)
@@ -660,7 +660,9 @@ def _resolve_func_group(table_df: pd.DataFrame) -> pd.Series:
     for keyword, group in (('Moss', 'Moss/Lichen'), ('Grass', 'Grass'), ('Herb', 'Herb/Forb'), ('Shrub', 'Shrub')):
         from_label = from_label.mask(from_label.isna() & prefix.str.contains(keyword, na=False), group)
     if 'func_group' in table_df.columns:
-        return table_df['func_group'].astype('string').where(table_df['func_group'].notna(), from_label)
+        # Padding is ignored and a blank value counts as missing, so the label fallback applies
+        listed = table_df['func_group'].astype('string').str.strip()
+        return listed.where(listed.notna() & (listed != ''), from_label)
     return from_label
 
 
@@ -681,7 +683,7 @@ def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
         contributes, as arrays aligned with the inputs.
     """
     parts = {group: np.zeros(np.shape(pct_cover), dtype=float) for group in _SPLIT_GROUPS}
-    with_series = table_df[table_df['pl_code'].notna()]
+    with_series = table_df[table_df['pl_code'].isin(_PHOTOLOAD_CODES)]
     for group in _SPLIT_GROUPS:
         series = with_series.loc[with_series['func_group'] == group, 'pl_code'].value_counts()
         for code, count in series.items():
