@@ -261,6 +261,25 @@ def _group_mean_biomass(table_df: pd.DataFrame, group: str, pct_cover, height):
     return total / series.sum()
 
 
+def _label_group(table_df: pd.DataFrame) -> pd.Series:
+    """
+    Read the functional group of every species table row from the bracketed prefix of its label.
+
+    This is how the group subtotals assign a recorded species: the prefix of "[Group] CODE - name" containing Grass,
+    Herb, Shrub, or Moss gives Grass, Herb/Forb, Shrub, or Moss/Lichen. A row without a recognized prefix has no group.
+
+    :param table_df: Species table with a label column.
+    :return: Series of group names aligned with the table (missing where the label gives none).
+    """
+    prefix = pd.Series(pd.NA, index=table_df.index, dtype='string')
+    if 'label' in table_df.columns:
+        prefix = table_df['label'].astype('string').str.extract(r'^\[([^\]]*)\]')[0]
+    groups = pd.Series(pd.NA, index=table_df.index, dtype='string')
+    for keyword, group in (('Moss', 'Moss/Lichen'), ('Grass', 'Grass'), ('Herb', 'Herb/Forb'), ('Shrub', 'Shrub')):
+        groups = groups.mask(groups.isna() & prefix.str.contains(keyword, na=False), group)
+    return groups
+
+
 def _log_other_species_estimated(
         df: pd.DataFrame,
         species_number: int,
@@ -653,12 +672,7 @@ def _resolve_func_group(table_df: pd.DataFrame) -> pd.Series:
     :param table_df: Species table with a label column and, optionally, a func_group column.
     :return: Series of functional group names aligned with the table (missing where none can be found).
     """
-    prefix = pd.Series(pd.NA, index=table_df.index, dtype='string')
-    if 'label' in table_df.columns:
-        prefix = table_df['label'].astype('string').str.extract(r'^\[([^\]]*)\]')[0]
-    from_label = pd.Series(pd.NA, index=table_df.index, dtype='string')
-    for keyword, group in (('Moss', 'Moss/Lichen'), ('Grass', 'Grass'), ('Herb', 'Herb/Forb'), ('Shrub', 'Shrub')):
-        from_label = from_label.mask(from_label.isna() & prefix.str.contains(keyword, na=False), group)
+    from_label = _label_group(table_df)
     if 'func_group' in table_df.columns:
         # Padding is ignored and a blank value counts as missing, so the label fallback applies
         listed = table_df['func_group'].astype('string').str.strip()
@@ -672,11 +686,12 @@ def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
 
     The Unknown estimate is the average over every species of plant_photoload.csv that has a PhotoLoad series, so it is
     the sum of the biomass of all those species divided by their number. The part of one functional group is the sum
-    of the biomass of that group's species divided by the same number, which makes the parts proportional to what each
-    group contributed to the estimate. The parts add up to the estimate when the remaining groups (mosses and lichens,
+    of the biomass of the species whose label names that group divided by the same number (the label group, as for a
+    directly recorded species, whatever func_group says), which makes the parts proportional to what each group
+    contributed to the estimate. The parts add up to the estimate when the remaining groups (mosses and lichens,
     and trees) have zero biomass, which is the case for all of them.
 
-    :param table_df: Species table with pl_code and func_group columns (see _resolve_func_group).
+    :param table_df: Species table with pl_code and label columns.
     :param pct_cover: Observed cover as a percentage, as an array.
     :param height: Observed height in centimetres, as an array.
     :return: Dictionary of the groups 'Grass', 'Herb/Forb', and 'Shrub' to the part of the estimate (kg/m2) each
@@ -684,8 +699,9 @@ def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
     """
     parts = {group: np.zeros(np.shape(pct_cover), dtype=float) for group in _SPLIT_GROUPS}
     with_series = table_df[table_df['pl_code'].isin(_PHOTOLOAD_CODES)]
+    label_group = _label_group(with_series)
     for group in _SPLIT_GROUPS:
-        series = with_series.loc[with_series['func_group'] == group, 'pl_code'].value_counts()
+        series = with_series.loc[label_group == group, 'pl_code'].value_counts()
         for code, count in series.items():
             parts[group] = parts[group] + count * np.asarray(_get_photoload_biomass(code, pct_cover, height), dtype=float)
         parts[group] = parts[group] / len(with_series)

@@ -463,6 +463,19 @@ def test_a_mistyped_series_code_is_not_averaged_and_never_gives_nan(monkeypatch,
     assert len(estimated) == 1 and ' 1 ' in estimated[0].message
 
 
+@pytest.mark.parametrize('custom_group', ['Fern', 'Shrub'])
+def test_unknown_split_follows_the_label_group_like_a_directly_recorded_species(monkeypatch, custom_group):
+    # a custom func_group value (or one that disagrees with the label) must not move the share: the label decides
+    table = pd.DataFrame({'name': ['FERN'], 'label': ['[Herb/Forb] FERN - fern'], 'func_group': [custom_group],
+                          'pl_code': ['ARLA']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    direct, _ = _process_top_five_spp(_species_frame(['FERN']))
+    unknown, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert direct.loc[0, 'herb_forb_kgpm2'] > 0
+    for column in ('pc_species_kgpm2', 'herb_forb_kgpm2', 'herbs_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2'):
+        assert unknown.loc[0, column] == pytest.approx(direct.loc[0, column]), column
+
+
 def test_a_table_with_only_mistyped_series_codes_adds_no_biomass_and_is_reported(monkeypatch, caplog):
     table = pd.DataFrame({'name': ['BAD'], 'label': ['[Shrub] BAD - mistyped'], 'func_group': ['Shrub'],
                           'pl_code': ['TYPO']})
