@@ -188,7 +188,7 @@ FuelAnalyst/
 |-- tests/                   Unit, integration, and regression suites
 |-- pyproject.toml           Package metadata and dependencies
 |-- QUICK_START.md           Short installation and first-run guide
-|-- LICENSE.txt              MIT license
+|-- LICENSE.txt              Apache License 2.0
 `-- README.md                Project documentation
 ```
 
@@ -1139,4 +1139,7 @@ in `docs/RELEASE_NOTES.md`.
 
 ## License
 
-FuelAnalyst is released under the MIT License (see [LICENSE.txt](LICENSE.txt)), and the project metadata declares the package under it. Third-party dependencies and vendored code retain their own licenses.
+FuelAnalyst's own code is available under the [Apache License 2.0](LICENSE.txt). The distribution
+includes [ConPyro under MIT](licenses/MIT.txt) and
+[BCWFT2018 under Apache 2.0](licenses/BCWFT2018-NOTICE.txt). The MIT notice also records the terms for
+FuelAnalyst material previously distributed under MIT.

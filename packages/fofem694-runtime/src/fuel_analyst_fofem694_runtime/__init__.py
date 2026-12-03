@@ -7,7 +7,7 @@ The EXE, README, species CSV, and doc/ files are copied byte-for-byte from the v
 upstream release. Emission_Factors.csv is FuelAnalyst's tested one-space-removed copy; see
 PROVENANCE.md (installed alongside this module) for the source URL, date, and hashes. doc/LICENSE
 states the software was developed by federal employees as part of official duties and is
-public domain - a different license than FuelAnalyst's own MIT-licensed code. The Microsoft
+public domain - a different license than FuelAnalyst's Apache-licensed code. The Microsoft
 Visual C++ Redistributable is a separately-installed Windows prerequisite this package does
 not provide; see FuelAnalyst's docs/CODEBASE.md.
 """
