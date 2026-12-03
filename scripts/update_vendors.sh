@@ -117,7 +117,7 @@ refresh_conpyro() {
     echo ""
     echo "- Upstream: https://github.com/gagreene/conpyro"
     echo "- Upstream commit: $sha"
-    echo "- License: MIT (Gregory A. Greene), same as FuelAnalyst"
+    echo "- License: MIT (Gregory A. Greene)"
     echo '- Generated copy: do not edit here. Fix upstream, then run `scripts/update_vendors.sh`.'
     echo '- Excluded from this copy: `tests/`, `docs/`, `build/`, `pyproject.toml`. FuelAnalyst keeps its own ISF solver unit test in `tests/unit/vendored_conpyro/`.'
   } > "$new/UPSTREAM.md" || return 1
