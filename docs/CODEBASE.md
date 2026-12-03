@@ -246,7 +246,9 @@ typed. With `Unknown`, the average is over every table species of every group (l
 value and the total surface plant biomass hold the whole average, and the grass, herb and forb, and shrub subtotals
 each receive that group's contribution to it (the biomass sum of the group's species divided by the number of species
 with a series), so the parts are proportional to what each group contributed. The cover and height of the species
-count in no group. Each such plot logs a `plant_species_other_estimated` warning. A group of mosses and
+count in no group. A table row with no `func_group` value (or a table without the column) takes its group from the bracketed
+label prefix when the estimates are averaged and split, and an estimate with no species that has a series to average
+adds no biomass and is reported with the `plant_species_not_in_table` warning. Each such plot logs a `plant_species_other_estimated` warning. A group of mosses and
 lichens averages to zero. An `OTHER` name that is in the table uses the table row; a missing or unknown group keeps
 zero biomass and the `plant_species_not_in_table` warning. See `docs/CONTRIBUTION_PROCEDURES.md` > Updating plant_photoload.csv and tree_parameters.csv.
 

@@ -415,6 +415,40 @@ def test_a_typed_species_name_never_changes_the_group_totals(group, typed_name):
     assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(biomass)
 
 
+@pytest.mark.parametrize('blank_func_group', ['column omitted', 'one row blank'])
+def test_unknown_group_split_falls_back_to_the_label_group_when_func_group_is_missing(monkeypatch, blank_func_group):
+    # a customized table: the shares must still add up to the estimate, with the group read from the label prefix
+    table = pd.DataFrame({'name': ['ACCA', 'NEWW'],
+                          'label': ["[Herb/Forb] ACCA - deer's foot", '[Shrub] NEWW - new species'],
+                          'func_group': ['Herb/Forb', 'Shrub'],
+                          'pl_code': ['ARLA', 'AMAL']})
+    table = table.drop(columns='func_group') if blank_func_group == 'column omitted' else table.assign(
+        func_group=['Herb/Forb', np.nan])
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    total = result.loc[0, 'pc_species_1_kgpm2']
+    assert total == pytest.approx(np.mean([_get_photoload_biomass(c, 50.0, 10.0) for c in ('ARLA', 'AMAL')]))
+    assert result.loc[0, 'herb_forb_kgpm2'] == pytest.approx(_get_photoload_biomass('ARLA', 50.0, 10.0) / 2)
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(_get_photoload_biomass('AMAL', 50.0, 10.0) / 2)
+    assert result.loc[0, 'grass_kgpm2'] == 0
+    assert (result.loc[0, 'grass_kgpm2'] + result.loc[0, 'herb_forb_kgpm2'] + result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(total))
+
+
+def test_unknown_group_with_no_species_series_adds_no_biomass_and_is_reported(monkeypatch, caplog):
+    # nothing to average: no NaN totals, the OTHER species keeps the existing "not in the table" warning
+    table = pd.DataFrame({'name': ['ACCA'], 'label': ["[Herb/Forb] ACCA - deer's foot"],
+                          'func_group': ['Herb/Forb'], 'pl_code': [np.nan]})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_kgpm2'] == 0
+    for column in ('grass_kgpm2', 'herb_forb_kgpm2', 'shrubs_kgpm2', 'herbs_kgpm2'):
+        assert result.loc[0, column] == 0, column
+    assert not _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(_species_warnings(caplog, 'plant_species_not_in_table')) == 1
+
+
 def test_unknown_group_warning_counts_the_species_it_averages(monkeypatch, caplog):
     # a customized table without func_group still averages over every species with a series, and says how many
     table = pd.DataFrame({'name': ['ACCA', 'NEWW', 'NOSR'],

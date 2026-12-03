@@ -451,6 +451,8 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
         os.path.join(os.path.dirname(__file__), '../supporting_data', 'plant_photoload.csv')
     )
     plant_photoload_df.set_index('name', inplace=True)
+    # Groups come from func_group, or from the label prefix for a row (or a table) without it
+    plant_photoload_df['func_group'] = _resolve_func_group(plant_photoload_df)
 
     # Initialize columns for plant species data
     df['pc_species_kgpm2'] = 0.0
@@ -474,11 +476,12 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     pl_code_map = plant_photoload_df['pl_code'].to_dict()
     label_map = plant_photoload_df['label'].to_dict()
     species_names = set(plant_photoload_df.index) - set(_NOT_SPECIES)
-    # Species averaged by an estimate are the rows with a PhotoLoad series, so count those rows (a table without a
-    # func_group column can still be averaged over all species with 'Unknown')
+    # Species averaged by an estimate are the rows with a PhotoLoad series, so count those rows; a group with none (or a
+    # table with no series at all) cannot be estimated, and its OTHER species adds no biomass and is reported
     with_series = plant_photoload_df[plant_photoload_df['pl_code'].notna()]
-    group_sizes = (with_series['func_group'].value_counts().to_dict() if 'func_group' in with_series.columns else {})
-    group_sizes[_UNKNOWN_GROUP] = len(with_series)
+    group_sizes = with_series['func_group'].value_counts().to_dict()
+    if len(with_series):
+        group_sizes[_UNKNOWN_GROUP] = len(with_series)
 
     fuel_bed_ht_wtd = pd.Series(0.0, index=df.index)
     fuel_bed_pct_total = pd.Series(0.0, index=df.index)
@@ -639,6 +642,28 @@ def _process_top_five_spp(df: pd.DataFrame) -> tuple[pd.DataFrame, list]:
     return df, keep_columns
 
 
+def _resolve_func_group(table_df: pd.DataFrame) -> pd.Series:
+    """
+    Give every row of the species table its functional group, from func_group or else from the label prefix.
+
+    A row keeps its func_group value when it has one. A row without one (or a table without the column) takes the group
+    named in the bracketed prefix of its label, "[Group] CODE - name": the prefix text containing Grass, Herb, Shrub, or
+    Moss gives Grass, Herb/Forb, Shrub, or Moss/Lichen. A row with neither has no group.
+
+    :param table_df: Species table with a label column and, optionally, a func_group column.
+    :return: Series of functional group names aligned with the table (missing where none can be found).
+    """
+    prefix = pd.Series(pd.NA, index=table_df.index, dtype='string')
+    if 'label' in table_df.columns:
+        prefix = table_df['label'].astype('string').str.extract(r'^\[([^\]]*)\]')[0]
+    from_label = pd.Series(pd.NA, index=table_df.index, dtype='string')
+    for keyword, group in (('Moss', 'Moss/Lichen'), ('Grass', 'Grass'), ('Herb', 'Herb/Forb'), ('Shrub', 'Shrub')):
+        from_label = from_label.mask(from_label.isna() & prefix.str.contains(keyword, na=False), group)
+    if 'func_group' in table_df.columns:
+        return table_df['func_group'].astype('string').where(table_df['func_group'].notna(), from_label)
+    return from_label
+
+
 def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
     """
     Split the biomass estimated for an Unknown-group species into the grass, herb and forb, and shrub totals.
@@ -647,17 +672,15 @@ def _unknown_group_parts(table_df: pd.DataFrame, pct_cover, height) -> dict:
     the sum of the biomass of all those species divided by their number. The part of one functional group is the sum
     of the biomass of that group's species divided by the same number, which makes the parts proportional to what each
     group contributed to the estimate. The parts add up to the estimate when the remaining groups (mosses and lichens,
-    and trees) have zero biomass, which is the case for all of them. Without a func_group column there is no split.
+    and trees) have zero biomass, which is the case for all of them.
 
-    :param table_df: Species table with pl_code and, to split, func_group columns.
+    :param table_df: Species table with pl_code and func_group columns (see _resolve_func_group).
     :param pct_cover: Observed cover as a percentage, as an array.
     :param height: Observed height in centimetres, as an array.
     :return: Dictionary of the groups 'Grass', 'Herb/Forb', and 'Shrub' to the part of the estimate (kg/m2) each
         contributes, as arrays aligned with the inputs.
     """
     parts = {group: np.zeros(np.shape(pct_cover), dtype=float) for group in _SPLIT_GROUPS}
-    if 'func_group' not in table_df.columns:
-        return parts
     with_series = table_df[table_df['pl_code'].notna()]
     for group in _SPLIT_GROUPS:
         series = with_series.loc[with_series['func_group'] == group, 'pl_code'].value_counts()
