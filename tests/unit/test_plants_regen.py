@@ -335,6 +335,193 @@ def test_other_species_not_in_the_table_gets_the_average_of_its_functional_group
     assert not _species_warnings(caplog, 'plant_species_not_in_table')
 
 
+def test_other_species_of_unknown_group_gets_the_average_over_all_species_of_the_table(caplog):
+    table = _species_table()
+    codes = table.loc[table['pl_code'].notna(), 'pl_code']
+    expected = float(np.mean([_get_photoload_biomass(code, 50.0, 10.0) for code in codes]))
+    assert expected > 0
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(expected)
+    # an unknown group keeps its group label; its biomass goes to the group totals (see the split tests below)
+    assert result.loc[0, 'pc_species_1_label'] == '[Unknown] OTHER - LEAC'
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and "'LEAC'" in estimated[0].message and 'group is unknown' in estimated[0].message
+    assert not _species_warnings(caplog, 'plant_species_not_in_table')
+
+
+def _expected_unknown_parts(pct, height):
+    """Each group's part of the Unknown estimate, computed from the CSV: the group's biomass sum over all species."""
+    table = _species_table()
+    with_series = table[table['pl_code'].notna()]
+    return {group: sum(_get_photoload_biomass(code, pct, height)
+                       for code in with_series.loc[with_series['func_group'] == group, 'pl_code']) / len(with_series)
+            for group in ('Grass', 'Herb/Forb', 'Shrub')}
+
+
+def test_unknown_group_biomass_is_split_across_grass_herb_forb_and_shrub_by_contribution():
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    parts = _expected_unknown_parts(50.0, 10.0)
+    assert all(part > 0 for part in parts.values())
+    assert result.loc[0, 'grass_kgpm2'] == pytest.approx(parts['Grass'])
+    assert result.loc[0, 'herb_forb_kgpm2'] == pytest.approx(parts['Herb/Forb'])
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(parts['Shrub'])
+    # herbs are the grass and the herb and forb parts
+    assert result.loc[0, 'herbs_kgpm2'] == pytest.approx(parts['Grass'] + parts['Herb/Forb'])
+    # mosses, lichens, and trees have zero biomass, so the parts add up to the estimate and nothing is lost or counted twice
+    assert (result.loc[0, 'grass_kgpm2'] + result.loc[0, 'herb_forb_kgpm2'] + result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(result.loc[0, 'pc_species_1_kgpm2']))
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(result.loc[0, 'pc_species_1_kgpm2'])
+    # proportional to the contribution of each group: ratios of the totals equal ratios of the group sums
+    assert (result.loc[0, 'grass_kgpm2'] / result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(parts['Grass'] / parts['Shrub']))
+    # its cover and height are not given to any group
+    assert result.loc[0, 'bryoid_pct_total'] == 0 and result.loc[0, 'grass_pct_total'] == 0
+    assert result.loc[0, 'herb_forb_pct_total'] == 0 and result.loc[0, 'shrubs_pct_total'] == 0
+
+
+def test_unknown_group_split_adds_to_the_group_totals_of_listed_species():
+    # a listed grass (FESC) and an Unknown species in one plot: the grass total is the listed grass plus the grass part
+    frame = _species_frame(['FESC', 'OTHER'])
+    frame['pc_species_2_other'] = 'LEAC'
+    frame['pc_species_2_other_group'] = 'Unknown'
+    frame['pc_species_1_other_group'] = None
+    combined, _ = _process_top_five_spp(frame)
+    listed = combined.loc[0, 'pc_species_1_kgpm2']
+    parts = _expected_unknown_parts(50.0, 10.0)
+    assert combined.loc[0, 'grass_kgpm2'] == pytest.approx(listed + parts['Grass'])
+    assert combined.loc[0, 'shrubs_kgpm2'] == pytest.approx(parts['Shrub'])
+
+
+@pytest.mark.parametrize('group', ['Unknown', 'Shrub', 'Herb/Forb'])
+@pytest.mark.parametrize('typed_name', ['Mystery Grass', 'Moss campion', 'Herb robert', 'Shrub rose'])
+def test_a_typed_species_name_never_changes_the_group_totals(group, typed_name):
+    # the group totals read the bracketed group of the label, not the name a crew typed with OTHER
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other=typed_name, other_group=group))
+    biomass = result.loc[0, 'pc_species_1_kgpm2']
+    assert biomass > 0
+    if group == 'Unknown':
+        parts = _expected_unknown_parts(50.0, 10.0)
+        expected = {'grass_kgpm2': parts['Grass'], 'herb_forb_kgpm2': parts['Herb/Forb'],
+                    'shrubs_kgpm2': parts['Shrub'], 'herbs_kgpm2': parts['Grass'] + parts['Herb/Forb']}
+    else:
+        in_group = {'Herb/Forb': 'herb_forb_kgpm2', 'Shrub': 'shrubs_kgpm2'}[group]
+        expected = {column: (biomass if column == in_group or (column == 'herbs_kgpm2' and group == 'Herb/Forb') else 0)
+                    for column in ('herb_forb_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2', 'herbs_kgpm2')}
+    for column, value in expected.items():
+        assert result.loc[0, column] == pytest.approx(value), column
+    assert result.loc[0, 'bryoid_pct_total'] == 0
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(biomass)
+
+
+@pytest.mark.parametrize('blank_func_group', ['column omitted', 'one row blank'])
+def test_unknown_group_split_falls_back_to_the_label_group_when_func_group_is_missing(monkeypatch, blank_func_group):
+    # a customized table: the shares must still add up to the estimate, with the group read from the label prefix
+    table = pd.DataFrame({'name': ['ACCA', 'NEWW'],
+                          'label': ["[Herb/Forb] ACCA - deer's foot", '[Shrub] NEWW - new species'],
+                          'func_group': ['Herb/Forb', 'Shrub'],
+                          'pl_code': ['ARLA', 'AMAL']})
+    table = table.drop(columns='func_group') if blank_func_group == 'column omitted' else table.assign(
+        func_group=['Herb/Forb', np.nan])
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    total = result.loc[0, 'pc_species_1_kgpm2']
+    assert total == pytest.approx(np.mean([_get_photoload_biomass(c, 50.0, 10.0) for c in ('ARLA', 'AMAL')]))
+    assert result.loc[0, 'herb_forb_kgpm2'] == pytest.approx(_get_photoload_biomass('ARLA', 50.0, 10.0) / 2)
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(_get_photoload_biomass('AMAL', 50.0, 10.0) / 2)
+    assert result.loc[0, 'grass_kgpm2'] == 0
+    assert (result.loc[0, 'grass_kgpm2'] + result.loc[0, 'herb_forb_kgpm2'] + result.loc[0, 'shrubs_kgpm2']
+            == pytest.approx(total))
+
+
+@pytest.mark.parametrize('padding', [' ', ' Shrub ', 'Shrub	'])
+def test_padded_or_blank_func_group_still_gets_its_share_from_the_label(monkeypatch, padding):
+    table = pd.DataFrame({'name': ['NEWW'], 'label': ['[Shrub] NEWW - new species'], 'func_group': [padding],
+                          'pl_code': ['AMAL']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    total = result.loc[0, 'pc_species_1_kgpm2']
+    assert total == pytest.approx(_get_photoload_biomass('AMAL', 50.0, 10.0)) and total > 0
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(total)
+    assert result.loc[0, 'grass_kgpm2'] == 0 and result.loc[0, 'herb_forb_kgpm2'] == 0
+
+
+@pytest.mark.parametrize('group', ['Unknown', 'Shrub'])
+def test_a_mistyped_series_code_is_not_averaged_and_never_gives_nan(monkeypatch, caplog, group):
+    # TYPO has no equation: the row is left out of the count and the average, and the remaining rows are used
+    table = pd.DataFrame({'name': ['GOOD', 'BAD'], 'label': ['[Shrub] GOOD - good', '[Shrub] BAD - mistyped'],
+                          'func_group': ['Shrub', 'Shrub'], 'pl_code': ['AMAL', 'TYPO']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group=group))
+    expected = _get_photoload_biomass('AMAL', 50.0, 10.0)
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'pc_species_kgpm2'] == pytest.approx(expected)
+    assert result.loc[0, 'shrubs_kgpm2'] == pytest.approx(expected)
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and ' 1 ' in estimated[0].message
+
+
+@pytest.mark.parametrize('custom_group', ['Fern', 'Shrub'])
+def test_unknown_split_follows_the_label_group_like_a_directly_recorded_species(monkeypatch, custom_group):
+    # a custom func_group value (or one that disagrees with the label) must not move the share: the label decides
+    table = pd.DataFrame({'name': ['FERN'], 'label': ['[Herb/Forb] FERN - fern'], 'func_group': [custom_group],
+                          'pl_code': ['ARLA']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    direct, _ = _process_top_five_spp(_species_frame(['FERN']))
+    unknown, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert direct.loc[0, 'herb_forb_kgpm2'] > 0
+    for column in ('pc_species_kgpm2', 'herb_forb_kgpm2', 'herbs_kgpm2', 'grass_kgpm2', 'shrubs_kgpm2'):
+        assert unknown.loc[0, column] == pytest.approx(direct.loc[0, column]), column
+
+
+def test_a_table_with_only_mistyped_series_codes_adds_no_biomass_and_is_reported(monkeypatch, caplog):
+    table = pd.DataFrame({'name': ['BAD'], 'label': ['[Shrub] BAD - mistyped'], 'func_group': ['Shrub'],
+                          'pl_code': ['TYPO']})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_kgpm2'] == 0 and result.loc[0, 'shrubs_kgpm2'] == 0
+    assert not _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(_species_warnings(caplog, 'plant_species_not_in_table')) == 1
+
+
+def test_unknown_group_with_no_species_series_adds_no_biomass_and_is_reported(monkeypatch, caplog):
+    # nothing to average: no NaN totals, the OTHER species keeps the existing "not in the table" warning
+    table = pd.DataFrame({'name': ['ACCA'], 'label': ["[Herb/Forb] ACCA - deer's foot"],
+                          'func_group': ['Herb/Forb'], 'pl_code': [np.nan]})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_kgpm2'] == 0
+    for column in ('grass_kgpm2', 'herb_forb_kgpm2', 'shrubs_kgpm2', 'herbs_kgpm2'):
+        assert result.loc[0, column] == 0, column
+    assert not _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(_species_warnings(caplog, 'plant_species_not_in_table')) == 1
+
+
+def test_unknown_group_warning_counts_the_species_it_averages(monkeypatch, caplog):
+    # a customized table without func_group still averages over every species with a series, and says how many
+    table = pd.DataFrame({'name': ['ACCA', 'NEWW', 'NOSR'],
+                          'label': ["[Herb/Forb] ACCA - deer's foot", '[Shrub] NEWW - new species',
+                                    '[Shrub] NOSR - no series'],
+                          'pl_code': ['ARLA', 'AMAL', np.nan]})
+    monkeypatch.setattr(helper, 'get_df', lambda path: table.copy())
+    expected = np.mean([_get_photoload_biomass(code, 50.0, 10.0) for code in ('ARLA', 'AMAL')])
+    with caplog.at_level(logging.WARNING, logger=LOGGER_NAME):
+        result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    assert result.loc[0, 'pc_species_1_kgpm2'] == pytest.approx(expected)
+    estimated = _species_warnings(caplog, 'plant_species_other_estimated')
+    assert len(estimated) == 1 and 'all 2 species' in estimated[0].message
+
+
+def test_unknown_group_average_lies_between_the_group_averages():
+    result, _ = _process_top_five_spp(_species_frame(['OTHER'], other='LEAC', other_group='Unknown'))
+    means = [_expected_group_mean(g, 50.0, 10.0) for g in ('Herb/Forb', 'Grass', 'Shrub', 'Moss/Lichen')]
+    assert min(means) <= result.loc[0, 'pc_species_1_kgpm2'] <= max(means)
+
+
 def test_other_species_group_averages_follow_the_species_of_each_group():
     # Grass (FESC, CARU, XETE), herb/forb (almost all ARLA), and shrub (AMAL, SYAL, VAGL, MARE, VASC, ARLA) differ
     means = {g: _expected_group_mean(g, 50.0, 10.0) for g in ('Herb/Forb', 'Grass', 'Shrub')}
@@ -557,5 +744,6 @@ def test_form_functional_group_choices_are_the_species_table_groups_except_tree(
     # Survey123 cannot filter a file to unique values, so the choices are written into the form; this keeps them in step.
     # Tree is deliberately not offered: a tree that is not in the list belongs in the tree forms, not the plant cover.
     choices = [r for r in _form_sheet('choices') if r['list_name'] == 'list_plant_func_group']
-    assert {r['name'] for r in choices} == set(_species_table()['func_group'].dropna()) - {'Tree'}
+    # 'Unknown' is the extra choice for a crew that cannot say which group a species belongs to
+    assert {r['name'] for r in choices} == (set(_species_table()['func_group'].dropna()) - {'Tree'}) | {'Unknown'}
     assert all(r['name'] == r['label'] for r in choices)
