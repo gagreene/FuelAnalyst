@@ -26,7 +26,7 @@ redistributable.
 - `README.txt` and `doc/` (`LICENSE`, `Runfofem_User_Guide.pdf`) - preserved byte-for-byte at
   their original relative paths, per the upstream README's own request. `doc/LICENSE` states
   the software was developed by federal employees as part of official duties and is public
-  domain - a different license than FuelAnalyst's own MIT-licensed code (see the root
+  domain - a different license than FuelAnalyst's Apache-licensed code (see the root
   `fuel-analyst` package's `LICENSE.txt` file).
 - `PROVENANCE.md` - source URL, retrieval date, and file hashes for this bundle.
 

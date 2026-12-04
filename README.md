@@ -1,4 +1,4 @@
-# FuelAnalyst
+# FuelAnalyst™
 
 [![Tests](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml/badge.svg)](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml)
 
@@ -37,6 +37,7 @@ Input data are tables in a documented layout, stored as CSV, Excel, GeoPackage, 
 - [How to maintain/contribute to FuelAnalyst](#how-to-maintaincontribute-to-fuelanalyst)
   - [Testing](#testing)
   - [Contributing](#contributing)
+- [How to cite FuelAnalyst](#how-to-cite-fuelanalyst)
 - [License](#license)
 
 For a shorter setup guide, see [QUICK_START.md](QUICK_START.md).
@@ -188,7 +189,7 @@ FuelAnalyst/
 |-- tests/                   Unit, integration, and regression suites
 |-- pyproject.toml           Package metadata and dependencies
 |-- QUICK_START.md           Short installation and first-run guide
-|-- LICENSE.txt              MIT license
+|-- LICENSE.txt              Apache License 2.0
 `-- README.md                Project documentation
 ```
 
@@ -1137,6 +1138,21 @@ tree calculations; other model-eligibility failures preserve available master st
 lists the columns to fill and the checks for each table. It also covers changes to existing values, which need a line
 in `docs/RELEASE_NOTES.md`.
 
+## How to cite FuelAnalyst
+
+If you use FuelAnalyst in research, reports, or products, please cite it and state the version you used. GitHub's
+"Cite this repository" button reads the metadata in [CITATION.cff](CITATION.cff). Each release is archived on Zenodo
+with its own DOI (the concept DOI [10.5281/zenodo.24413988](https://doi.org/10.5281/zenodo.24413988) always resolves
+to the latest version). Please also keep the copyright and license notices when you redistribute FuelAnalyst or a
+modified version, and consider contributing improvements back through a pull request (see
+[Contributing](#contributing)).
+
 ## License
 
-FuelAnalyst is released under the MIT License (see [LICENSE.txt](LICENSE.txt)), and the project metadata declares the package under it. Third-party dependencies and vendored code retain their own licenses.
+FuelAnalyst's own code is available under the [Apache License 2.0](LICENSE.txt). The distribution
+includes [ConPyro under MIT](licenses/MIT.txt) and
+[BCWFT2018 under Apache 2.0](licenses/BCWFT2018-NOTICE.txt). The MIT notice also records the terms for
+FuelAnalyst material previously distributed under MIT.
+
+FuelAnalyst™ is an unregistered trademark. The license covers the code and does not grant rights to use the name,
+except to describe where the software comes from.
