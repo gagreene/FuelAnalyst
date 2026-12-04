@@ -1,7 +1,11 @@
 # Release notes
 
-## Unreleased
+## 0.5.1
 
+This is a patch release: an added `Unknown` plant functional group option, a license change, and citation metadata. It has no breaking changes.
+
+- **License changed from MIT to Apache 2.0.** `LICENSE.txt` now holds the Apache License 2.0 text, `NOTICE.txt` and `licenses/` carry the ConPyro MIT notice and the BCWFT2018 notice, the vendored BCWFT2018 revision is pinned to an Apache-licensed one, and `pyproject.toml` declares `Apache-2.0 AND MIT` with the new files under `license-files`.
+- **Citation metadata.** `CITATION.cff` lists Daniels second and Perrakis last, with an ORCID identifier for every author and the Natural Resources Canada affiliation for Perrakis.
 - **Unknown functional group for an unlisted `OTHER` plant species.** The Plants and Regen form (version `2026.12.02`) offers `Unknown` in the functional group question asked when a crew selects `OTHER`. When the group is `Unknown`, the biomass of the species is the average, over every species of `plant_photoload.csv` (all functional groups; mosses, lichens, and trees count as zero), of each species' equation at the recorded cover and height. The species value and the total surface plant biomass (`pc_species_kgpm2`) hold the whole average, and the grass, herb and forb, and shrub subtotals each receive the contribution of that group to the average (proportional to what each group contributed; the species' cover and height are counted in no group). The warning in `fuelanalyst_errors.csv` says the group is unknown. Republish the Plants and Regen form to offer the choice; an export that already has `Unknown` typed into `pc_species_N_other_group` works with no form change. Data collected before the `pc_species_N_other_group` question existed has no group column: add the column with a group (or `Unknown`) for each `OTHER` species that is not in the table, otherwise that species adds no biomass and is reported.
 
 ## 0.5.0
