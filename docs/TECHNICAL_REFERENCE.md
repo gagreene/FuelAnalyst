@@ -709,15 +709,17 @@ Three attributes that FOFEM needs are added to each tree record. First, the spec
 
 ### 3.3.9 Fire behaviour attributes (flame length and fire line intensity)
 
-Flame length and fire line intensity are estimated at the individual tree level from field-measured bark char height, which records how high fire-caused bark damage reached on the stem. A field entry of 444, or an entry equal to the tree's own measured height, indicates that bark char reached full tree height (crown fire condition). The char height is then replaced with the tree height before flame length is computed. Flame length and fire line intensity are calculated only for the trees of burned plots (a treatment_type of burned, ignoring case and spaces; the Survey123 form restricts the field to untreated, treated, and burned). The trees of other plots are left missing, and a valid tree of a burned plot with no bark char height (one with a basal area) is recorded as 0. A bark char height recorded on a plot that is not burned is not used, and the plot is listed in the error report (char_height_on_unburned_plot).
+Flame length and fire line intensity are estimated at the individual tree level from field-measured bark char height, which records how high fire-caused bark damage reached on the stem. A field entry of 444, or an entry equal to the tree's own measured height, indicates that bark char reached full tree height: the tree is fully engulfed (active crown fire condition). The char height is then replaced with the tree height before flame length is computed. Flame length and fire line intensity are calculated only for the trees of burned plots (a treatment_type of burned, ignoring case and spaces; the Survey123 form restricts the field to untreated, treated, and burned). The trees of other plots are left missing, and a valid tree of a burned plot with no bark char height (one with a basal area) is recorded as 0. A bark char height recorded on a plot that is not burned is not used, and the plot is listed in the error report (char_height_on_unburned_plot).
 
-Flame length is derived by inverting the FOFEM bark char height equation (Eq. 7):
+For trees where bark char did not reach full height (surface fire condition), flame length is derived by inverting the FOFEM bark char height equation (Eq. 7):
 
 > **(7)** FL (m) = bark_char_ht \* 1.8
 
-Fire line intensity is then estimated from flame length. For trees where bark char did not reach full height (surface fire condition), either the Thomas \[10\] or Byram \[11\] model is used, depending on the user-specified surface_fire_intensity_model argument to fuel_analyst(). If the argument is neither "Thomas" nor "Byram", a warning is logged and Byram, the default, is used:
+For trees where bark char reached full height, the tree is fully engulfed and its flames extend above it. The flame length of a fully developed (active) crown fire is approximated as 2.5 times the height, taking the flame height to be equivalent to flame length \[22\]. Average crown fire flame heights are generally regarded as about two to three times the stand height \[23\]. The multiplier is applied to each tree's own measured height, not to a stand height, so FL = 2.5 \* tree_ht for these trees.
 
-Thomas \[10\] surface fire intensity (Eq. 8):
+Fire line intensity is then estimated from flame length. For surface fire, either the Thomas \[10\] or Byram \[11\] model is used, depending on the user-specified surface_fire_intensity_model argument to fuel_analyst() (default "Thomas"). If the argument is neither "Thomas" nor "Byram", a warning is logged and Thomas is used:
+
+Thomas \[10\] fire intensity (Eq. 8):
 
 > **(8)** I (kW/m) = (FL / 0.02670)^(3/2)
 
@@ -725,9 +727,11 @@ Byram \[11\] surface fire intensity (Eq. 9):
 
 > **(9)** I (kW/m) = (FL / 0.0775)^(1/0.46)
 
-For trees where bark char reached full height (crown fire condition), the Butler et al. \[12\] crown fire flame length model is used (Eq. 10):
+For trees where bark char reached full height (crown fire condition), the crown_fire_intensity_model argument to fuel_analyst() (default "Thomas") selects the model: the Thomas model (Eq. 8) on the full flame length FL = 2.5 \* tree_ht, or the Butler et al. \[12\] crown fire flame length model (Eq. 10). The Butler flame length is measured from the top of the canopy, so it is evaluated only on the flame above the tree, FL_above = FL - tree_ht = 1.5 \* tree_ht. The flame length reported for the tree is the full 2.5 \* tree_ht under both options. An invalid value logs a warning and uses Thomas.
 
-> **(10)** I (kW/m) = (FL / 0.01750)^(3/2)
+> **(10)** I (kW/m) = (FL_above / 0.01750)^(3/2)
+
+Using Thomas for both fire types keeps the intensity of a fully engulfed tree above that of any surface fire tree of the same height: the crown flame length (2.5 times the height) always exceeds the surface flame length (at most 1.8 times the height), and both pass through the same increasing function, so the crown to surface ratio is at least (2.5/1.8)^1.5 = 1.64. Byram's equation grows faster with flame length than Thomas or Butler (exponent 1/0.46 against 3/2). When Byram is selected, surface fire intensity is therefore overestimated relative to crown fire intensity, and a tree charred to roughly 35 to 60 percent of its height or more (depending on tree height) can receive a higher intensity than a fully engulfed tree. All trees charred to full height are treated as active crown fire; passive or intermittent crowning, for which Byram's flame length equation is considered valid \[22\], is not distinguished.
 
 Stand-level flame length and fire line intensity are BA-weighted means of tree-level values (Section [3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)).
 
@@ -1212,3 +1216,7 @@ The following issue codes distinguish input preparation from model execution. IN
 \[20\] Perrakis DDB, Eade G, Hicks D. British Columbia Wildfire Fuel Typing and Fuel Type Layer Description. Inf Rep BC-X-444. Victoria (BC): Natural Resources Canada, Canadian Forest Service, Pacific Forestry Centre; 2018. 56 p. https://publications.gc.ca/site/eng/9.857674/publication.html.
 
 \[21\] de Groot WJ, Pritchard JM, Lynham TJ. Forest floor fuel consumption and carbon emissions in Canadian boreal forest fires. Can J For Res. 2009;39(2):367-382. https://doi.org/10.1139/X08-192.
+
+\[22\] Tymstra C, Bryce RW, Wotton BM, Taylor SW, Armitage OB. Development and structure of Prometheus: the Canadian wildland fire growth simulation model. Inf Rep NOR-X-417. Edmonton (AB): Natural Resources Canada, Canadian Forest Service, Northern Forestry Centre; 2010. p. 43.
+
+\[23\] Alexander ME, Cruz MG. Chapter 8: Crown fire dynamics in conifer forests. In: Werth PA, Potter BE, Clements CB, Finney MA, Goodrick SL, Alexander ME, Cruz MG, Forthofer JA, McAllister SS. Synthesis of Knowledge of Extreme Fire Behavior: Volume I for Fire Managers. Gen Tech Rep PNW-GTR-854. Portland (OR): USDA Forest Service, Pacific Northwest Research Station; 2011. p. 107-142.

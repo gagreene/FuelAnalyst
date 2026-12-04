@@ -510,7 +510,7 @@ root = Path.cwd()
 fuel_analyst(
     in_dir=str(root / "examples" / "data" / "Survey123_Data"),
     out_dir=str(root / "examples" / "results" / "fuel_analyst"),
-    surface_fire_intensity_model="Byram",
+    surface_fire_intensity_model="Thomas",
     gen_conpyro_df=True,
     gen_fofem_gui_app_tree_df=True,
     gen_fofem_consume_df=True,
@@ -685,7 +685,8 @@ from fuel_analyst import fuel_analyst
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
     out_dir="path/to/results/fuel_analyst",
-    surface_fire_intensity_model="Byram",  # "Byram" or "Thomas"
+    surface_fire_intensity_model="Thomas",  # "Thomas" (default) or "Byram"
+    crown_fire_intensity_model="Thomas",  # "Thomas" (default) or "Butler"
     gen_conpyro_df=True,
     gen_fofem_gui_app_tree_df=True,
     gen_fofem_consume_df=True,
@@ -830,7 +831,7 @@ woody_config["woody_debris_classes"]["modified"]["process_classes"] = False
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
     out_dir="path/to/results",
-    surface_fire_intensity_model="Byram",
+    surface_fire_intensity_model="Thomas",
     woody_debris_params=woody_config,
 )
 ```
@@ -865,7 +866,7 @@ tree_sampling['protocol_overrides'] = {
 }
 fuel_analyst(
     in_dir='data/Survey123_Data', out_dir='results',
-    surface_fire_intensity_model='Byram', tree_sampling_params=tree_sampling,
+    surface_fire_intensity_model='Thomas', tree_sampling_params=tree_sampling,
 )
 ```
 
