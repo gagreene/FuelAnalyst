@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- **License wording.** The tutorial notebook and the FOFEM 6.9.4 runtime provenance note now name the Apache 2.0 license adopted in 0.5.1 instead of MIT.
+
 ## 0.5.1
 
 This is a patch release: an added `Unknown` plant functional group option, a license change, and citation metadata. It has no breaking changes.
