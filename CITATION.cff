@@ -43,8 +43,8 @@ authors:
     given-names: "Daniel D.B."
     affiliation: "Natural Resources Canada - Canadian Forest Service"
     orcid: "https://orcid.org/0000-0002-8917-8694"
-version: "0.5.1"
-date-released: "2026-12-03"
+version: "0.5.2"
+date-released: "2026-12-04"
 license: Apache-2.0
 repository-code: "https://github.com/gagreene/FuelAnalyst"
 keywords:
