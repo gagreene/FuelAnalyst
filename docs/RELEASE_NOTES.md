@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Example dataset updated to match the current Survey123 forms.** `examples/data/Survey123_Data` (and the Demo repository's copy) no longer has 13 `NO_REGEN` placeholder rows in `sapling_1.csv` under plots whose `sapling_present` is `N`, or 22 dead stumps with no DBH (heights 0.2 to 1.2 m, below the 1.3 m breast height the protocol requires) in `tree_plot_2.csv`. The Trees parent table gains the hidden `sampling_protocol` field (`CWC`) and the Plants and Regen parent table gains the five `pc_species_N_other_group` columns. `fuelanalyst_errors.csv` for the example data is now empty, where it had 36 messages. `conpyro_df.csv`, the FOFEM consumption and mortality files, and `fbp_prep_df.csv` are unchanged; `master_tree_df.csv` has 365 rows (was 387), and 15 `master_fuel_df.csv` columns change: the dead-tree sums of plots P02, P03, P11, and P12 are blank (their only dead trees were stumps), `conpyro_live_tree_density` is filled for six plots, and the minimum flame length and fireline intensity of burned plots P16, P17, and P18 rise because the stumps' low char heights no longer set the minimum.
 - **License wording.** The tutorial notebook and the FOFEM 6.9.4 runtime provenance note now name the Apache 2.0 license adopted in 0.5.1 instead of MIT.
 
 ## 0.5.1
