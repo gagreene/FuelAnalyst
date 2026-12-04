@@ -42,8 +42,9 @@ authors:
   - family-names: "Perrakis"
     given-names: "Daniel D.B."
     affiliation: "Natural Resources Canada - Canadian Forest Service"
-version: "0.5.0"
-date-released: "2026-11-20"
+    orcid: "https://orcid.org/0000-0002-8917-8694"
+version: "0.5.1"
+date-released: "2026-12-03"
 license: Apache-2.0
 repository-code: "https://github.com/gagreene/FuelAnalyst"
 keywords:
