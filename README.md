@@ -695,6 +695,8 @@ fuel_analyst(
 
 Configuration arguments may be left as `None` to use package defaults.
 
+On burned plots, flame length and fireline intensity are estimated for each tree from bark char height. Flame length is 1.8 times the char height, or 2.5 times the tree's own height where char reached the full height of the tree (a fully engulfed tree, treated as active crown fire). `surface_fire_intensity_model` and `crown_fire_intensity_model` choose the equation that converts flame length to intensity, and both default to Thomas (1963). Byram (1959) and Butler et al. (2004) are available as options for surface and crown fire. Byram's equation grows faster with flame length than Thomas or Butler, so it overestimates surface fire intensity relative to crown fire intensity. See [Section 3.3.9](docs/TECHNICAL_REFERENCE.md#339-fire-behaviour-attributes-flame-length-and-fire-line-intensity).
+
 #### FBP fuel typing
 
 ```python

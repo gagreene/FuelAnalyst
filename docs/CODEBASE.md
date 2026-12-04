@@ -652,8 +652,22 @@ interchangeable:
 - Dead sapling CBH is missing by design; live-only crown/FSG aggregations exclude
   those records.
 - Survey value `tree_bark_char_high == 444` means full-height char. The code
-  replaces it with tree height before deriving flame length and crown-fire
-  intensity, so `444` is not treated as a physical height.
+  replaces it with tree height, so `444` is not treated as a physical height.
+  A char height equal to the tree's own height counts as full height too
+  (`full_ht_mask` in `_calc_tree_fire_attributes()`).
+- Flame length is 1.8 times the char height, except for full-height trees,
+  which are treated as fully engulfed (active crown fire) with a flame length
+  of 2.5 times their own height (`_CROWN_FLAME_LENGTH_HEIGHT_RATIO`, after
+  Tymstra et al. 2010 and Alexander and Cruz 2011). Intensity comes from the
+  inverted flame length equations. `surface_fire_intensity_model` selects
+  Thomas (default) or Byram for surface trees, and `crown_fire_intensity_model`
+  selects Thomas (default, on the full flame length) or Butler (on the 1.5
+  times height above the canopy, as that model defines flame length) for
+  full-height trees. Both arguments flow from `fuel_analyst()` through
+  `trees.process_trees()`. With Thomas on both sides a full-height tree always
+  has higher intensity than a surface tree of the same height, whereas Byram
+  grows faster with flame length and can exceed the crown value. Passive and
+  intermittent crowning are not distinguished.
 
 ### Tree sampling configuration
 
