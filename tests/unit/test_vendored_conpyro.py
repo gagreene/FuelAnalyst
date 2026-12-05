@@ -33,7 +33,7 @@ def test_pyproject_declares_flame_components_as_base_dependency_and_no_git_url()
 
 
 def test_run_conpyro_uses_vendored_conpyro():
-    module = importlib.import_module('fuel_analyst.run_conpyro')
+    module = importlib.import_module('fuel_analyst.fire_models')
     assert pathlib.Path(module.conpyro.__file__).is_relative_to(
         pathlib.Path(fuel_analyst.__file__).parent / '_vendor'
     )

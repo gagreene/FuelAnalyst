@@ -75,8 +75,8 @@ def main() -> None:
     :return: None. Writes fuel_analyst outputs under :data:`FUEL_ANALYST_RESULTS_DIR`
         and ConPyro/FOFEM outputs under :data:`CONPYRO_DIR`.
     """
-    from fuel_analyst.fuel_analyst import fuel_analyst
-    from fuel_analyst.run_conpyro import run_conpyro
+    from fuel_analyst.pipeline import fuel_analyst
+    from fuel_analyst.fire_models import run_conpyro
     from fuel_analyst.components import fofem_units
 
     print('=== Step 1: fuel_analyst() ===')

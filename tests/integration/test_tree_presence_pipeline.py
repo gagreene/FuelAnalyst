@@ -4,7 +4,7 @@ import shutil
 import pandas as pd
 import pytest
 
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 
 def _inputs(tmp_path, conflict=False):

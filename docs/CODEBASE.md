@@ -35,12 +35,14 @@ FuelAnalyst/
 |-- packages/fofem694-runtime/    Optional Windows FOFEM 6.9.4 runtime wheel
 |-- src/fuel_analyst/
 |   |-- __init__.py                Lazily loaded public API
-|   |-- fuel_analyst.py            Survey123 orchestrator and default re-exports
+|   |-- pipeline.py                Survey123 orchestrator (fuel_analyst()) and default re-exports
+|   |-- fuel_analyst.py            Deprecated alias of pipeline.py (since 0.6.0)
 |   |-- tools/                     Optional supporting scripts
 |   |   |-- extract_nrcan_wx.py    NRCAN raster extraction
 |   |   |-- fbp_fuel_type.py       BC FBP fuel typing
 |   |   |-- merge_wx_data.py       Plot/weather merge
-|   |-- run_conpyro.py             ConPyro and FOFEM orchestration
+|   |-- fire_models.py             ConPyro and FOFEM orchestration (run_conpyro())
+|   |-- run_conpyro.py             Deprecated alias of fire_models.py (since 0.6.0)
 |   |-- _vendor/                   Vendored BCWFT2018 module and ConPyro package
 |   |-- components/
 |   |   |-- _default_configs.py    All default configuration dictionaries (stdlib only)
@@ -171,7 +173,9 @@ console-script entry points.
 
 ## Core modules
 
-### `fuel_analyst.py`
+### `pipeline.py`
+
+Named `fuel_analyst.py` before 0.6.0. A module named like the package and its function made `from fuel_analyst import fuel_analyst` return the module, so the code moved here. `fuel_analyst.py` and `run_conpyro.py` remain as deprecated aliases: importing one warns and replaces itself in `sys.modules` with `pipeline` or `fire_models`, so both paths give the same module object. The package `__init__.py` uses a module subclass whose `__setattr__` ignores the import system binding those submodules over the public names, so `fuel_analyst.fuel_analyst` and `fuel_analyst.run_conpyro` stay the functions whatever was imported first (`tests/unit/test_public_api_imports.py` checks this in fresh interpreters).
 
 The main orchestrator re-exports the default stand-summary, woody-debris, ConPyro,
 FOFEM-consumption and tree-sampling dictionaries from `components/_default_configs.py`. It processes Plot
@@ -186,7 +190,7 @@ FOFEM classes are added. Those merges leave caller-supplied
 
 Defines all seven default configuration dictionaries once, including shared season starts for both emission routes. It imports only standard-library `os`; importing it does not load pandas, NumPy, pyfofem or an orchestrator. The default worker count is `max(1, (os.cpu_count() or 2) - 1)`, which returns one worker when CPU count is unavailable.
 
-Public imports remain unchanged: five dictionaries are re-exported from `fuel_analyst.py`, fire-modelling defaults from `run_conpyro.py`, and season defaults from both emission modules. These names initially refer to the same objects as the private module. Entry points resolve `None` from their own public names and pass configuration down as arguments; components use shared defaults only for fallback/normalization.
+Public imports remain unchanged: five dictionaries are re-exported from `pipeline.py`, fire-modelling defaults from `fire_models.py`, and season defaults from both emission modules. These names initially refer to the same objects as the private module. Entry points resolve `None` from their own public names and pass configuration down as arguments; components use shared defaults only for fallback/normalization.
 
 In-place mutation of a shared dictionary is visible through all its aliases. Rebinding a public name is different: `fuel_analyst()` and `run_conpyro()` honor their own rebound names when resolving `None`, but a direct `tree_sampling.normalize_tree_sampling_params(None)` call retains the imported shared default. Prefer explicit arguments and deep copies for per-run changes. Rebinding the orchestrator's name does not update component aliases.
 
@@ -347,7 +351,9 @@ archives, optionally uses BC Wildfire Service ecodivision season dates, and can
 calculate per-plot percentiles. It writes `<out_file_name>.csv`, shapefile
 sidecars, and `<out_file_name>_errors.csv`.
 
-### `run_conpyro.py`
+### `fire_models.py`
+
+Named `run_conpyro.py` before 0.6.0 (see `pipeline.py`).
 
 Runs ConPyro per row with a configurable worker count, calculates flame
 components, and optionally runs pyfofem tree mortality. Emissions use either
@@ -678,7 +684,7 @@ interchangeable:
 
 ### Tree sampling configuration
 
-`components/_default_configs.py` defines `default_tree_sampling_dict` with all other default configuration dictionaries. `fuel_analyst.py` re-exports that object, and `tree_sampling.py` imports it from its sibling module and deep-copies it before validation. There is no upward or lazy import from the component to the orchestrator. The optional `tree_sampling_params` flows through `fuel_analyst()` to `trees.process_trees()` and `_calc_tree_density()`. `normalize_tree_sampling_params()` is shared, defensive and idempotent; each entry point deep-copies rather than maintaining separate validation policies. Dictionary errors use `_report_tree_sampling_error()` to log, write the report and raise before form processing.
+`components/_default_configs.py` defines `default_tree_sampling_dict` with all other default configuration dictionaries. `pipeline.py` re-exports that object, and `tree_sampling.py` imports it from its sibling module and deep-copies it before validation. There is no upward or lazy import from the component to the orchestrator. The optional `tree_sampling_params` flows through `fuel_analyst()` to `trees.process_trees()` and `_calc_tree_density()`. `normalize_tree_sampling_params()` is shared, defensive and idempotent; each entry point deep-copies rather than maintaining separate validation policies. Dictionary errors use `_report_tree_sampling_error()` to log, write the report and raise before form processing.
 
 The resolver receives only unambiguous parents referenced by surviving required records after species exclusion and sapling merging. It returns index-aligned thresholds and `sampling_issue_code`; invalid or missing protocol labels produce missing thresholds without raising. `_log_tree_sampling_issues()` logs once per affected plot and returns canonical IDs that join the existing tree-exclusion set. Protocol-invalid density stays NaN instead of taking the legacy zero-density fallback, and per-area outputs are remasked after calculations. The generic density logger skips the protocol code to avoid duplicate errors and an incorrect zero-density message.
 

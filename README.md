@@ -118,7 +118,7 @@ component. The equations, parameters, and every output variable are in the
 ![FuelAnalyst workflow](docs/images/fig_workflow.png)
 
 **FuelAnalyst workflow.** Input data and processing options (left) are passed
-to the orchestrating `fuel_analyst.py` module (center), which runs the selected component modules and generates core
+to the orchestrating `pipeline.py` module (center; labelled `fuel_analyst.py`, its name before 0.6.0, in the figure), which runs the selected component modules and generates core
 datasets and optional model-ready datasets (right) for fire behaviour and fire effects modelling. API, application
 programming interface; FBP, Canadian Forest Fire Behaviour Prediction System.
 
@@ -192,8 +192,9 @@ FuelAnalyst/
 |   |   |-- extract_nrcan_wx.py  NRCAN weather extraction
 |   |   |-- fbp_fuel_type.py     BC FBP fuel typing
 |   |   `-- merge_wx_data.py     Plot/weather merge
-|   |-- fuel_analyst.py      Core orchestrator and default re-exports
-|   `-- run_conpyro.py       Fire-model orchestration
+|   |-- pipeline.py          Core orchestrator (fuel_analyst()) and default re-exports
+|   |-- fire_models.py       Fire-model orchestration (run_conpyro())
+|   `-- fuel_analyst.py, run_conpyro.py   Deprecated aliases of pipeline.py and fire_models.py
 |-- tests/                   Unit, integration, and regression suites
 |-- pyproject.toml           Package metadata and dependencies
 |-- QUICK_START.md           Short installation and first-run guide
@@ -505,7 +506,7 @@ The Plot Attributes `form_select` value determines whether the plants, trees, co
 From the repository root, run:
 
 ```shell
-python -m fuel_analyst.fuel_analyst
+python -m fuel_analyst.pipeline
 ```
 
 The module's example routine reads `examples/data/Survey123_Data` and writes processed files beneath `examples/results/fuel_analyst`.
@@ -515,7 +516,7 @@ A similar call, which also writes the FOFEM GUI tree-mortality file, is:
 ```python
 from pathlib import Path
 
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst import fuel_analyst
 
 root = Path.cwd()
 
@@ -680,7 +681,7 @@ accepted anywhere in first-party FuelAnalyst code.
 
 ### Public API
 
-FuelAnalyst exposes five public functions. `process_fbp_fuel_type`, `extract_weather_data`, and `merge_weather_data` can be imported from the package root. Import `fuel_analyst` and `run_conpyro` from their modules (`from fuel_analyst.fuel_analyst import fuel_analyst`, `from fuel_analyst.run_conpyro import run_conpyro`), because each shares its name with its module, and `from fuel_analyst import fuel_analyst` returns the module.
+FuelAnalyst exposes five public functions, all importable from the package root (for example `from fuel_analyst import fuel_analyst, run_conpyro`). The orchestrators live in `fuel_analyst.pipeline` (`fuel_analyst()`) and `fuel_analyst.fire_models` (`run_conpyro()`); import from those modules for the default dictionaries or to patch module attributes in tests. The old module paths `fuel_analyst.fuel_analyst` and `fuel_analyst.run_conpyro` still work but are deprecated.
 
 | Function | Purpose |
 | --- | --- |
@@ -696,7 +697,7 @@ For the responsibilities and relationships of the underlying modules, see
 #### Core Survey123 processing
 
 ```python
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
@@ -762,7 +763,7 @@ Set `wx_merge_col_name=None` to create a Cartesian product in which every weathe
 #### Run ConPyro and FOFEM
 
 ```python
-from fuel_analyst.run_conpyro import run_conpyro
+from fuel_analyst import run_conpyro
 
 run_conpyro(
     out_dir="results/conpyro",
@@ -826,12 +827,12 @@ against committed weather automatically. See the
 
 Default dictionaries are defined in `src/fuel_analyst/components/_default_configs.py` and imported from:
 
-- `fuel_analyst.fuel_analyst.default_stand_summary_dict`
-- `fuel_analyst.fuel_analyst.default_tree_sampling_dict`
-- `fuel_analyst.fuel_analyst.default_woody_debris_dict`
-- `fuel_analyst.fuel_analyst.default_conpyro_dict`
-- `fuel_analyst.fuel_analyst.default_fofem_consume_dict` (includes `fofem_processing_units`, default `'SI'`)
-- `fuel_analyst.run_conpyro.default_fire_modelling_dict` (includes `fofem_emissions.emissions_units`, default `'SI'`)
+- `fuel_analyst.pipeline.default_stand_summary_dict`
+- `fuel_analyst.pipeline.default_tree_sampling_dict`
+- `fuel_analyst.pipeline.default_woody_debris_dict`
+- `fuel_analyst.pipeline.default_conpyro_dict`
+- `fuel_analyst.pipeline.default_fofem_consume_dict` (includes `fofem_processing_units`, default `'SI'`)
+- `fuel_analyst.fire_models.default_fire_modelling_dict` (includes `fofem_emissions.emissions_units`, default `'SI'`)
 
 The [stand summary configuration reference](docs/CODEBASE.md#stand-summary-configuration)
 explains how these entries are merged and which metrics are fixed.
@@ -841,7 +842,7 @@ Use a deep copy before changing nested settings:
 ```python
 from copy import deepcopy
 
-from fuel_analyst.fuel_analyst import default_woody_debris_dict, fuel_analyst
+from fuel_analyst.pipeline import default_woody_debris_dict, fuel_analyst
 
 woody_config = deepcopy(default_woody_debris_dict)
 woody_config["woody_debris_classes"]["modified"]["process_classes"] = False
@@ -870,11 +871,11 @@ Set the Trees parent flags `tree_large_present`, `tree_small_present` and `sapli
 
 #### Tree sampling thresholds
 
-`tree_sampling_params` controls which plot radius supplies the expansion factor. It is independent of `stand_summary_params` DBH output classes. All default dictionary definitions live in `components/_default_configs.py`. The public default remains available as `default_tree_sampling_dict` in `fuel_analyst.fuel_analyst`.
+`tree_sampling_params` controls which plot radius supplies the expansion factor. It is independent of `stand_summary_params` DBH output classes. All default dictionary definitions live in `components/_default_configs.py`. The public default remains available as `default_tree_sampling_dict` in `fuel_analyst.pipeline`.
 
 ```python
 from copy import deepcopy
-from fuel_analyst.fuel_analyst import default_tree_sampling_dict, fuel_analyst
+from fuel_analyst.pipeline import default_tree_sampling_dict, fuel_analyst
 
 tree_sampling = deepcopy(default_tree_sampling_dict)
 tree_sampling['protocol_column'] = 'sampling_protocol'

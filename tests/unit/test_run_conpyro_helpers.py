@@ -17,7 +17,7 @@ fake_flame.get_flame_height = lambda **kwargs: np.asarray(kwargs['flame_length']
 fake_flame.get_flame_tilt = lambda **kwargs: np.ones(len(next(iter(kwargs.values())))) * 45
 sys.modules['flame_components'] = fake_flame
 
-module = importlib.import_module('fuel_analyst.run_conpyro')
+module = importlib.import_module('fuel_analyst.fire_models')
 
 
 def test_calc_instand_wind_uses_only_complete_rows():
@@ -172,7 +172,7 @@ def _cfis_frame(fuel_types, wx_dates=None, cfo_models=None):
 
 def test_cfis_fuel_type_warning_names_each_plot_without_a_fuel_type(caplog):
     df = _cfis_frame(['C2', None, 'M1'])
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(df, {'cfo_model': 10, 'wx_date': 20250101, 'time': 1200})
     logged = {r.unique_id: r for r in caplog.records}
     assert logged['P1'].issue_code == 'cfis_missing_fuel_type'
@@ -183,13 +183,13 @@ def test_cfis_fuel_type_warning_names_each_plot_without_a_fuel_type(caplog):
 
 
 def test_cfis_fuel_type_warning_is_silent_when_every_plot_has_a_fuel_type(caplog):
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(_cfis_frame(['C2', 'M1']), {'cfo_model': 10, 'wx_date': 1, 'time': 1})
     assert not caplog.records
 
 
 def test_cfis_fuel_type_warning_is_silent_for_other_crown_fire_models(caplog):
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(_cfis_frame([None, None]), {'cfo_model': 5, 'wx_date': 1, 'time': 1})
     assert not caplog.records
 
@@ -198,7 +198,7 @@ def test_cfis_fuel_type_warning_follows_the_cfo_model_column_and_weather_dates(c
     # Two dates: the plot without a fuel type is only on the first one, so the second date still uses fuel types.
     # P3 on the first date does not use CFIS, so it is not reported.
     df = _cfis_frame(['C2', None, 'M1', 'C2'], wx_dates=[1, 1, 2, 1], cfo_models=[10, 10, 10, 5])
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(df, {'cfo_model': 'use_csv', 'wx_date': 'use_csv', 'time': 1200})
     assert {r.unique_id: r.issue_code for r in caplog.records} == {
         'P0': 'cfis_fuel_type_not_used', 'P1': 'cfis_missing_fuel_type',
@@ -208,7 +208,7 @@ def test_cfis_fuel_type_warning_follows_the_cfo_model_column_and_weather_dates(c
 def test_cfis_fuel_type_warning_logs_a_plot_once_across_dates(caplog):
     df = _cfis_frame([None, None], wx_dates=[1, 2])
     df['unique_id'] = 'P0'
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(df, {'cfo_model': 10, 'wx_date': 'use_csv', 'time': 1200})
     assert len(caplog.records) == 1
 
@@ -242,7 +242,7 @@ def test_run_conpyro_reports_a_missing_cfis_fuel_type_in_the_error_csv(tmp_path,
 
 def test_cfis_fuel_type_warning_uses_the_configured_plot_id_column(caplog):
     df = _cfis_frame(['C2', None]).rename(columns={'unique_id': 'plot_key'})
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_cfis_fuel_type_issues(df, {'cfo_model': 10, 'wx_date': 1, 'time': 1}, 'plot_key')
     assert {r.unique_id: r.issue_code for r in caplog.records} == {
         'P0': 'cfis_fuel_type_not_used', 'P1': 'cfis_missing_fuel_type',
@@ -255,7 +255,7 @@ def test_skipped_empty_stand_plots_are_logged_once_each_with_the_empty_columns(c
         'stand_density': [None, None, 'L'],
         'stand_type': [None, None, None],
     })
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_skipped_empty_stand_plots(skipped, ['stand_density', 'stand_type'])
     logged = {r.unique_id: r for r in caplog.records}
     assert len(caplog.records) == 2
@@ -265,7 +265,7 @@ def test_skipped_empty_stand_plots_are_logged_once_each_with_the_empty_columns(c
 
 
 def test_skipped_empty_stand_plots_are_silent_when_no_plot_is_skipped(caplog):
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         module._log_skipped_empty_stand_plots(pd.DataFrame(columns=['unique_id', 'stand_density']), ['stand_density'])
     assert not caplog.records
 

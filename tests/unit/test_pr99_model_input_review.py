@@ -58,7 +58,7 @@ def test_absent_form_select_preserves_fofem_crown_inputs_and_warns(caplog):
 
 @pytest.mark.parametrize('output', ['conpyro', 'consume'])
 def test_combined_gui_and_model_request_warns_for_missing_trees(monkeypatch, tmp_path, caplog, output):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = tmp_path / 'source'
     for directory in ['1_Plot_Attributes', '2_Plants_Regeneration', '4_Canopy_Cover', '5_Woody_Debris']:
         folder = source / directory
@@ -112,7 +112,7 @@ def test_fofem_consumption_uses_private_evidence_without_exported_conpyro_fields
     ('matched_parent', 'parent row is missing'),
 ])
 def test_inventory_reports_selected_plots_without_tree_parent(tmp_path, caplog, parent_case, diagnostic):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     examples = Path(__file__).resolve().parents[2] / 'examples/data/Survey123_Data'
     source = tmp_path / 'source'
     plot_folder = source / '1_Plot_Attributes'
@@ -163,7 +163,7 @@ def test_legacy_density_remains_usable_without_form_select_or_presence_marker():
 
 
 def test_partial_tree_parent_coverage_keeps_gui_warning_with_model_outputs(monkeypatch, tmp_path, caplog):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = tmp_path / 'source'
     for directory in ['1_Plot_Attributes', '2_Plants_Regeneration', '3_Trees', '4_Canopy_Cover', '5_Woody_Debris']:
         folder = source / directory
@@ -190,7 +190,7 @@ def test_partial_tree_parent_coverage_keeps_gui_warning_with_model_outputs(monke
 
 
 def test_pre_read_parent_is_passed_once_with_literal_protocol(monkeypatch, tmp_path):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = tmp_path / 'source'
     tree_source = Path(__file__).resolve().parents[2] / 'examples/data/Survey123_Data/3_Trees'
     shutil.copytree(tree_source, source / '3_Trees')
@@ -230,7 +230,7 @@ def test_private_unknown_by_reports_tree_error_without_surface_warning(caplog):
 
 
 def test_tree_model_error_preserves_sampling_class_explanation(caplog):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = _model_frame()
     source['conpyro_live_trees_present'] = None
     source['_tree_model_unknown_reason'] = 'saplings (sapling): no absence or valid observation evidence'

@@ -1,7 +1,7 @@
 """
 Default configuration dictionaries for FuelAnalyst.
 
-This module imports nothing from the package. fuel_analyst.py and run_conpyro.py
+This module imports nothing from the package. pipeline.py and fire_models.py
 re-export their public defaults; the emission components re-export the shared
 season defaults. Callers pass configuration dictionaries down as arguments.
 """

@@ -6,7 +6,7 @@ from pathlib import Path
 import pandas as pd
 import pytest
 
-from fuel_analyst.fuel_analyst import (
+from fuel_analyst.pipeline import (
     _enforce_fixed_stand_summary_metrics,
     default_conpyro_dict,
     default_fofem_consume_dict,
