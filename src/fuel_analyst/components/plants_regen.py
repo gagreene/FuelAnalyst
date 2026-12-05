@@ -107,22 +107,24 @@ def _calc_plants_fccs_fofem_attributes(df: pd.DataFrame) -> tuple[pd.DataFrame, 
         total_pct = 0
         sagebrush_pct = 0
         for i in range(1, 6):
+            species_code = row.get(f'pc_species_{i}', '')
             label = row.get(f'pc_species_{i}_label', '')
             pl_code = row.get(f'pc_species_{i}_plCode', '')
             pct = row.get(f'pc_species_{i}_pct', 0)
             # Only include shrubs if shrub_only is True
             if pd.notnull(label) and (not shrub_only or 'Shrub' in label):
-                if pd.notnull(pl_code) and pd.notnull(pct):
-                    species.append((pl_code, float(pct)))
+                # A species listed in plant_photoload.csv has a PhotoLoad series code; compositions use species codes
+                if pd.notnull(pl_code) and pd.notnull(pct) and pd.notnull(species_code):
+                    species.append((species_code, float(pct)))
                     total_pct += float(pct)
-                    # Track sagebrush percent cover for FOFEM grouping
-                    if shrub_only and fofem_shrub_group and pl_code in ['ARFR', 'ARTR']:
+                    # Track sagebrush percent cover for FOFEM grouping (by species code, not PhotoLoad series)
+                    if shrub_only and fofem_shrub_group and species_code in ['ARFR', 'ARTR']:
                         sagebrush_pct += float(pct)
         # Aggregate percent cover by species code, convert to relative percent
         agg = {}
-        for pl_code, pct in species:
+        for code, pct in species:
             rel_pct = pct / total_pct * 100 if total_pct > 0 else 0
-            agg[pl_code] = agg.get(pl_code, 0) + rel_pct
+            agg[code] = agg.get(code, 0) + rel_pct
         # For FOFEM, group as Sagebrush or ShrubGroup
         if shrub_only and fofem_shrub_group:
             return 'Sagebrush' if sagebrush_pct > 50 else 'ShrubGroup'

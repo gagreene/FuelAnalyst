@@ -2,7 +2,7 @@
 
 The tests that use them replace nothing: they feed five scenarios of one real plot row, with winds of 0 to 30 km/h,
 through run_conpyro(). test_run_conpyro_helpers.py puts a fake flame_components in sys.modules when it is imported and
-relies on being the first to import fuel_analyst.run_conpyro, which binds that name once. So these helpers import
+relies on being the first to import fuel_analyst.fire_models, which binds that name once. So these helpers import
 run_conpyro lazily, and the fixture gives the tests the real flame_components instead.
 """
 import copy
@@ -54,8 +54,8 @@ def run(module, tmp_path, cfo_model=5, sros_model=13, terrain_wind=True, cfo_mod
 
 @pytest.fixture
 def run_conpyro_module(monkeypatch):
-    """fuel_analyst.run_conpyro, with the real flame_components even when another test file installed a fake."""
-    module = importlib.import_module('fuel_analyst.run_conpyro')
+    """fuel_analyst.fire_models, with the real flame_components even when another test file installed a fake."""
+    module = importlib.import_module('fuel_analyst.fire_models')
     if getattr(sys.modules.get('flame_components'), '__file__', None) is None:  # missing, or a fake without a file
         monkeypatch.delitem(sys.modules, 'flame_components', raising=False)  # monkeypatch puts a fake back afterwards
         real = importlib.import_module('flame_components')

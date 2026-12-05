@@ -35,7 +35,7 @@ satisfied at once; it is **not** a substitute for ``--stage merge
 would still try (and fail) to re-run the weather stage.
 
 Requires ``examples/results/fuel_analyst/`` to already exist (run
-``fuel_analyst.fuel_analyst`` first): ``--stage conpyro`` still needs
+``python -m fuel_analyst.pipeline`` first): ``--stage conpyro`` still needs
 its ``master_tree_df.csv``/``fofem_consume_si_df.csv`` for FOFEM
 mortality/emissions, even when it sources fire-behavior weather input
 from the checked-in file rather than ``--stage merge``.
@@ -119,7 +119,7 @@ def _run_conpyro_stage(in_conpyro_csv_path: Optional[str] = None) -> None:
     :return: None. Writes ConPyro/FOFEM outputs and ``run_conpyro_errors.csv``
         under :data:`CONPYRO_DIR`.
     """
-    from fuel_analyst.run_conpyro import run_conpyro
+    from fuel_analyst.fire_models import run_conpyro
     from fuel_analyst.components import fofem_units
 
     if in_conpyro_csv_path is None:

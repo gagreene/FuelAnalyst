@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from fuel_analyst.components.trees import _calc_stand_attributes
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 
 def _calculate_summaries(summary: list[str], mode: str) -> tuple[pd.DataFrame, list[str]]:
@@ -73,6 +73,28 @@ def test_combined_permutation_rejects_total_only(caplog) -> None:
         record.issue_code == 'combined_summary_total_only'
         for record in caplog.records
     )
+
+
+def test_unknown_permutation_is_rejected_instead_of_treated_as_all(caplog) -> None:
+    with pytest.raises(ValueError, match="summary_permutation must be 'all', 'exact', or 'combined'"):
+        _calculate_summaries(['live', 'conifer'], 'combnied')
+
+    assert any(
+        record.issue_code == 'invalid_summary_permutation'
+        for record in caplog.records
+    )
+
+
+def test_fuel_analyst_reports_an_unknown_permutation_before_processing(tmp_path) -> None:
+    out_dir = tmp_path / 'results'
+    params = {'dens': {'summary': ['live'], 'summary_permutation': 'everything'}}
+
+    with pytest.raises(ValueError, match="summary_permutation must be 'all', 'exact', or 'combined'"):
+        fuel_analyst(str(tmp_path / 'missing-input'), str(out_dir), stand_summary_params=params)
+
+    report = pd.read_csv(out_dir / 'fuelanalyst_errors.csv')
+    assert report['unique_id'].tolist() == ['General Error']
+    assert 'dens' in report.loc[0, 'Trees']
 
 
 def test_combined_permutation_with_both_broadleaf_statuses_selects_broadleaf() -> None:

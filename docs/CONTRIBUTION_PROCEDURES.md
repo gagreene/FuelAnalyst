@@ -31,12 +31,15 @@ estimate. To add a species:
    - `name`: a unique code, exactly as it is entered in `pc_species_N` or `pc_species_N_other` (codes are
      case-sensitive).
    - `label`: `[Group] CODE - common name`. The group must be `Herb/Forb`, `Grass`, `Shrub`, or
-     `Moss/Lichen`. `plants_regen` reads the functional group from this text, not from `func_group`.
+     `Moss/Lichen`. `plants_regen` reads the grass, herb and forb, and shrub subtotals from this text.
    - `pl_code`: the PhotoLoad series whose equation estimates the biomass: `AMAL`, `MARE`, `SYAL`,
      `VAGL`, `VASC`, `ARLA`, `CARU`, `FESC`, or `XETE`, or `MOSS` or `TREE` for zero biomass. Use
      the series of the closest listed species in growth form, starting with the same genus.
-   - `scientific_name`, `func_group`, `pl_code_alt` (an alternative series considered), `other_name`,
-     and `notes` are informational. Complete them for the new row.
+   - `func_group`: the same group as the label (`Grass`, `Herb/Forb`, `Shrub`, `Moss/Lichen`, or `Tree`).
+     It places the species in the group averaged for an `OTHER` species of that group, and
+     `tests/unit/test_plants_regen.py` checks that it matches the label.
+   - `scientific_name`, `pl_code_alt` (an alternative series considered), `other_name`, and `notes` are
+     informational. Complete them for the new row.
 2. Copy the file unchanged to
    `docs/survey123/survey123_forms/CWC Fuels 2 - Plants and Regen/media/plant_photoload.csv`. The
    Survey123 form builds its species list from that copy, so the two files must stay identical, and
@@ -153,17 +156,21 @@ to take, go in a `Breaking changes and action needed` block of the same section.
 
 1. Confirm that `pre_release` holds everything intended for the release and that
    every PR in it has its test record.
-2. Open a promotion PR from `pre_release` into `master`. Along with a hotfix PR, it is
-   the only PR that changes the version: it bumps `pyproject.toml`, regenerates
-   `uv.lock` (see Dependency changes and `uv.lock` below), and renames the `Unreleased`
-   heading of `docs/RELEASE_NOTES.md` to the new version. The description of the
-   promotion PR carries the test record for the head of `pre_release`.
+2. Open a release PR into `pre_release`. Along with a hotfix PR, it is the only PR
+   that changes the version: it bumps `pyproject.toml`, regenerates `uv.lock` (see
+   Dependency changes and `uv.lock` below), updates `version` and `date-released` in
+   `CITATION.cff`, and renames the `Unreleased` heading of `docs/RELEASE_NOTES.md` to
+   the new version. After it is merged, open a promotion PR from `pre_release` into
+   `master`, which is squash-merged. The description of the promotion PR lists the
+   commits since the previous release and carries the test record for the head of
+   `pre_release`.
 3. After the owner merges it, run the `Tests` workflow on the full Linux, macOS, and
    Windows matrix before tagging, then create an annotated tag on `master`. Release
    tags use the `vMAJOR.MINOR.PATCH` form (for example, `v1.2.3`) expected by the
    release-tag test workflow.
-4. `master` is now one merge commit ahead of `pre_release`: merge `master` back into
-   `pre_release` through a PR, so that the two branches stay equal after every release.
+4. `master` now has the squashed promotion commit, which `pre_release` lacks. Merge
+   `master` back into `pre_release` through a PR (a merge commit, not a squash), so
+   that the two branches stay equal after every release.
 
 ### Hotfixes
 
@@ -195,7 +202,7 @@ packages needed for test collection. One route is:
 
 ```shell
 python -m pip install -e ".[test,photoload,fofem]"
-python -m pytest -vv
+python -m pytest tests --ignore=tests/results -vv
 ```
 
 Or reproduce the locked environment with uv:
@@ -232,7 +239,8 @@ current PR head.
 - A numerical change after an upgrade is scientific behavior, not a tooling update. Review it as
   such before merging.
 - The locked environment supports Windows and Linux (x86_64) on Python 3.11 through 3.14, and
-  **macOS 15 or newer on Apple Silicon**. Intel macOS is not supported. These limits apply to the
+  **macOS 15 or newer**. The lock has macOS wheels for Apple Silicon and Intel, but the `Tests`
+  matrix (`macos-latest`) runs on Apple Silicon only, so Intel Macs are untested. These limits apply to the
   lock only; installing the package with pip is not affected.
 - The minimum-dependency floor job is separate from the lock. It installs with
   `uv pip install --resolution lowest-direct`, which resolves every direct dependency to the lowest
@@ -276,9 +284,7 @@ replace review of the test output or prove that other operating systems passed.
 
 The GitHub `Tests` workflow runs the full matrix on pushed `v*` release tags
 or by deliberate manual dispatch. It does not run automatically on PRs; the only workflow a PR triggers is the
-`No AI attribution` check. After
-the tag-only workflow reaches `master`, enable the workflow in GitHub so these
-triggers work. Keep it disabled while `master` still has a PR trigger. See
+`No AI attribution` check. See
 [the workflow](../.github/workflows/tests.yml) for its actual triggers and jobs.
 
 Local testing and the checked PR record remain required regardless of whether

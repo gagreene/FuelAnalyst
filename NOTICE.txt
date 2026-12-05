@@ -1,2 +1,9 @@
 FuelAnalyst
 Copyright (c) 2026 Gregory A. Greene
+
+This product includes:
+- ConPyro (https://github.com/gagreene/conpyro), vendored in src/fuel_analyst/_vendor/conpyro,
+  under the MIT License (licenses/MIT.txt).
+- The BC CFFBPS Fuel Typing Tool (https://github.com/gagreene/BC_CFFBPS_FuelTyping_Tool),
+  vendored as src/fuel_analyst/_vendor/bcwft2018.py, under the Apache License 2.0
+  (licenses/BCWFT2018-NOTICE.txt).

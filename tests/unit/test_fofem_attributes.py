@@ -71,6 +71,31 @@ def test_gen_fofem_consumption_df_assigns_categories_and_moisture_defaults():
     assert result.loc[0, 'wfl10HourMoisture'] == 6
 
 
+@pytest.mark.parametrize('substrate', ['HF', 'HG', 'HE'])
+def test_gen_fofem_consumption_df_assigns_grass_group_to_every_herbaceous_substrate(substrate):
+    # HE (herbs and grasses with neither dominant) is as herbaceous as HF and HG
+    df = _make_consumption_input_df()
+    df['SPECIES_CD_1'] = 'AT'
+    df['dom_substrate'] = substrate
+    params = {'region': 'West', 'season': 'Summer', 'moisture_regime': 'unknown',
+              'soil_heating': {'use_soil_heating': False}}
+    result = gen_fofem_consumption_df(df, params)
+    assert result.loc[0, 'CoverGroup'] == 'GrassGroup'
+
+
+@pytest.mark.parametrize('treatment, category', [
+    ('Burned', 'Natural'), (' untreated ', 'Natural'), ('TREATED', 'Slash'), ('pile burn', 'Piles'),
+])
+def test_gen_fofem_consumption_df_matches_treatment_type_ignoring_case_and_surrounding_spaces(treatment, category):
+    # The same rule as the burned-plot test of the trees component
+    df = _make_consumption_input_df()
+    df['treatment_type'] = treatment
+    params = {'region': 'West', 'season': 'Summer', 'moisture_regime': 'unknown',
+              'soil_heating': {'use_soil_heating': False}}
+    result = gen_fofem_consumption_df(df, params)
+    assert result.loc[0, 'FuelCategory'] == category
+
+
 def test_gen_fofem_consumption_df_defaults_to_si_when_key_absent():
     """A legacy fofem_consume_params dict predating fofem_processing_units must still work."""
     df = _make_consumption_input_df()

@@ -1,3 +1,6 @@
+In FuelAnalyst, this MIT License applies to the vendored ConPyro package in
+src/fuel_analyst/_vendor/conpyro (https://github.com/gagreene/conpyro).
+
 MIT License
 
 Copyright (c) 2026 Gregory A. Greene

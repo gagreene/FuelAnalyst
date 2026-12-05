@@ -15,7 +15,7 @@ import openpyxl
 import pandas as pd
 import pyogrio
 
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 DATE_COLUMNS = ('_date', 'CreationDate', 'EditDate')
 COMPARED_OUTPUTS = [

@@ -1,7 +1,7 @@
 """
 Default configuration dictionaries for FuelAnalyst.
 
-This module imports nothing from the package. fuel_analyst.py and run_conpyro.py
+This module imports nothing from the package. pipeline.py and fire_models.py
 re-export their public defaults; the emission components re-export the shared
 season defaults. Callers pass configuration dictionaries down as arguments.
 """
@@ -465,7 +465,7 @@ default_fire_modelling_dict = {
             'sros_model': 'use_csv',  # Options: 1-4, 9, 11, 12, 13, 16-21, 30/31 (O1a/O1b), 32-34 (Cheney grass), model aliases, or "use_csv"
                                # (assumes sros_model column in csv). 16, 17, and 20 need model_terrain_effects_on_wind
                                # False; 21 is the legacy mountain pine beetle curve (it was 20 before ConPyro 0.2.0)
-            'cros_model': 1,   # Options: 1, 2, or string "use_csv" (assumes cros_model column in csv)
+            'cros_model': 1,   # Options: 1, 2, 3, or string "use_csv" (assumes cros_model column in csv)
             'process_ladder': False,     # Toggle ladder fuel processing on/off
             'smooth_ros': True,          # Toggle ROS smoothing function on/off
             'model_terrain_effects_on_wind': True,  # Toggle terrain (slope/aspect) effects on wind speed and direction

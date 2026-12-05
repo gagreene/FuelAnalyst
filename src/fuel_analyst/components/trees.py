@@ -34,6 +34,11 @@ _DEAD_DECAY_THRESHOLD_BROADLEAF = 5
 # Replaced with actual tree height before flame length is calculated.
 _CROWN_FIRE_CHAR_SENTINEL = 444
 
+# Flame length of a fully developed (active) crown fire, as a multiple of tree height. The flame height is assumed
+# equivalent to flame length and approximated as 2.5 times the stand height (Alexander 2006, as used by Tymstra et al.
+# 2010; see also Alexander and Cruz 2011, PNW-GTR-854, ch. 8). Applied to each tree's own height.
+_CROWN_FLAME_LENGTH_HEIGHT_RATIO = 2.5
+
 tree_conifer_decay_class_dict = {
     1: [1, 1, 1, 1],
     2: [1, 1, 1, 1],
@@ -414,6 +419,12 @@ def _calc_stand_attributes(
         """
         priority_order = {val: i for i, val in enumerate(_summary_list)}
 
+        if _summary_permutation not in ('all', 'exact', 'combined'):
+            message = (
+                f"summary_permutation must be 'all', 'exact', or 'combined'; got {_summary_permutation!r}."
+            )
+            logger.error(message, extra={'issue_code': 'invalid_summary_permutation'})
+            raise ValueError(message)
         if _summary_permutation == 'exact':
             # Only return the exact order as a single permutation
             return _summary_list
@@ -538,8 +549,11 @@ def _calc_stand_attributes(
             denom = denom.where(denom > 0)
         elif _att == 'cbd':
             field_name = f'tree_{attribute_weighting_dict["crwn_dpth"]}_ha'
-            denom = (_tree_df.groupby('ParentGlobalID')['tree_crwn_dpth_wtd'].sum() /
-                     _tree_df.groupby('ParentGlobalID')[field_name].sum())
+            # The BA-weighted mean crown depth uses only the trees that have a crown depth, like the other means
+            depth_trees = _tree_df[_tree_df['tree_crwn_dpth'].notna()]
+            denom = (depth_trees.groupby('ParentGlobalID')['tree_crwn_dpth_wtd'].sum() /
+                     depth_trees.groupby('ParentGlobalID')[field_name].sum())
+            denom = denom.where(denom > 0)
         else:
             denom = 1
         return _value / denom
@@ -1300,17 +1314,27 @@ def _calc_tree_density(
 
 def _calc_tree_fire_attributes(
         tree_df: pd.DataFrame,
-        surface_fire_intensity_model: str = 'Byram',
+        surface_fire_intensity_model: str = 'Thomas',
         burned_plot_ids: set | None = None,
+        crown_fire_intensity_model: str = 'Thomas',
 ) -> pd.DataFrame:
     """
     Calculates fire-related attributes for each tree in the DataFrame.
 
     This function computes:
-    - Flame length based on bark char height.
-    - Fireline intensity (FLI) based on tree density and basal area.
-        - Byram (1959) or Thomas (1963) model for surface fire intensity.
-        - Butler's model for crown fire intensity.
+    - Flame length based on bark char height (1.8 x char height), or 2.5 x the tree's own height where bark char
+      reached full tree height (a fully engulfed tree, active crown fire).
+    - Fireline intensity (FLI) from flame length.
+        - Thomas (1963, default) or Byram (1959) model for surface fire intensity.
+        - Thomas (1963, default) on the 2.5 x tree height flame length, or Butler et al. (2004) on the flame length
+          above the canopy (1.5 x tree height), for crown fire intensity.
+
+    Thomas on both sides keeps crown fire intensity above surface fire intensity for every tree, since the crown
+    flame length (2.5 x height) always exceeds the surface flame length (at most 1.8 x height) and both pass through
+    the same increasing function. Byram's equation grows faster with flame length (exponent 1/0.46) than Thomas or
+    Butler (exponent 3/2), so with Byram surface intensity overestimates relative to crown intensity: a tree charred
+    to roughly 35 to 60 percent of its height or more (depending on tree height) can receive a higher surface
+    intensity than a fully engulfed tree.
 
     When burned_plot_ids is given, only the trees of those plots are part of the calculation: trees of
     unburned plots are left missing, and a valid tree (one with a basal area) of a burned plot without a bark
@@ -1318,11 +1342,14 @@ def _calc_tree_fire_attributes(
 
     :param tree_df: DataFrame containing individual tree data, including density, basal area, crown base height,
                     dead crown base height, and fuel bed height.
-    :param surface_fire_intensity_model: Model to use for calculating surface fireline intensity (default is 'Byram').
-        Options: ['Byram', 'Thomas']
+    :param surface_fire_intensity_model: Model to use for calculating surface fireline intensity (default is 'Thomas').
+        Options: ['Thomas', 'Byram']
     :param burned_plot_ids: GlobalID values of the burned plots, matched to the ParentGlobalID of each tree. None
         applies no plot restriction.
-    :return: Updated DataFrame with new columns for FLI, CFP, and CBD.
+    :param crown_fire_intensity_model: Model to use for calculating crown fireline intensity (default is 'Thomas').
+        Options: ['Thomas', 'Butler']. Thomas uses the full flame length (2.5 x tree height); Butler uses only the
+        flame length above the canopy top (1.5 x tree height), as defined by Butler et al. (2004).
+    :return: Updated DataFrame with new columns for flame length and fireline intensity.
     """
     print('\tCalculating fire metrics (Fireline Intensity, Flame Length)')
 
@@ -1340,22 +1367,36 @@ def _calc_tree_fire_attributes(
     # ### ESTIMATE FLAME LENGTH ###
     # Invert the FOFEM char height equation to solve for flame length
     tree_df['tree_flame_length'] = tree_df['tree_bark_char_high'] * 1.8
+    # A tree charred to its full height is engulfed, so its flames extend above it: the flame length of a fully
+    # developed crown fire is approximated as 2.5 times the (tree) height
+    tree_df.loc[full_ht_mask, 'tree_flame_length'] = (
+        tree_df.loc[full_ht_mask, 'tree_ht'] * _CROWN_FLAME_LENGTH_HEIGHT_RATIO
+    )
 
     # ### CALCULATE VARIOUS FIRELINE INTENSITY OPTIONS ###
-    if surface_fire_intensity_model == 'Thomas':
-        # Use the Thomas (1963) flame length model to estimate fireline intensity (kW/m)
-        surface_model = (tree_df['tree_flame_length'] / 0.026700) ** (3 / 2)
-    else:
-        if surface_fire_intensity_model != 'Byram':
-            logger.warning(
-                'Invalid surface fireline intensity model specified. Using Byram (1959) as default.'
-            )
+    if surface_fire_intensity_model == 'Byram':
         # Use the Byram (1959) flame length model to estimate fireline intensity (kW/m)
         surface_model = (tree_df['tree_flame_length'] / 0.0775) ** (1 / 0.46)
+    else:
+        if surface_fire_intensity_model != 'Thomas':
+            logger.warning(
+                'Invalid surface fireline intensity model specified. Using Thomas (1963) as default.'
+            )
+        # Use the Thomas (1963) flame length model to estimate fireline intensity (kW/m)
+        surface_model = (tree_df['tree_flame_length'] / 0.026700) ** (3 / 2)
 
-    # Use the Butler et al. (2004) crown fire flame length model to estimate crown fireline intensity
-    # (must add value to average stand height)
-    crown_model = (tree_df['tree_flame_length'] / 0.017500) ** (3 / 2)
+    if crown_fire_intensity_model == 'Butler':
+        # The Butler et al. (2004) crown fire flame length is measured from the top of the canopy, so only the
+        # flame above the tree (full flame length minus tree height) is used
+        crown_flame_above_canopy = tree_df['tree_ht'] * (_CROWN_FLAME_LENGTH_HEIGHT_RATIO - 1.0)
+        crown_model = (crown_flame_above_canopy / 0.017500) ** (3 / 2)
+    else:
+        if crown_fire_intensity_model != 'Thomas':
+            logger.warning(
+                'Invalid crown fireline intensity model specified. Using Thomas (1963) as default.'
+            )
+        # Use the Thomas (1963) flame length model on the full crown fire flame length (kW/m)
+        crown_model = (tree_df['tree_flame_length'] / 0.026700) ** (3 / 2)
 
     # ### ESTIMATE FIRELINE INTENSITY ###
     # Use crown fire model where bark char reached full tree height, surface model otherwise
@@ -2016,17 +2057,16 @@ def _log_char_on_unburned_plots(df: pd.DataFrame, tree_df: pd.DataFrame, burned_
 
 def _log_decayed_tree_height_issues(df: pd.DataFrame, tree_df: pd.DataFrame) -> None:
     """
-    Report highly decayed trees that have no measured height or no DBH.
+    Report highly decayed trees that have no measured height.
 
     A highly decayed tree (decay class at or above the dead threshold) takes its biomass height from the Temesgen
-    model, which needs only its DBH, so a missing measured height is modelled and reported as a warning. A tree with
-    no DBH contributes no biomass, which is reported as an error: when it also has no height, the height cannot be
-    modelled either. Each plot is logged once per issue, with the tree_id of every affected tree. Only trees with a
-    density above zero are reported, because the others contribute nothing in any case.
+    model, which needs only its DBH, so a missing measured height is modelled and reported as a warning. Each plot is
+    logged once, with the tree_id of every affected tree. Only trees with a density above zero are reported. A tree
+    with no DBH has a density of 0 and is already reported as missing_tree_dbh by _log_tree_density_issues().
 
     :param df: Plot-level DataFrame with 'GlobalID' and 'unique_id'.
     :param tree_df: Tree records with 'ParentGlobalID', decay classes, 'tree_dens_ha', 'tree_dbh', and 'tree_ht'.
-    :return: None. Logs warnings and errors through error_handling.
+    :return: None. Logs warnings through error_handling.
     """
     decayed = (
         (tree_df['tree_dens_ha'] > 0) &
@@ -2034,15 +2074,11 @@ def _log_decayed_tree_height_issues(df: pd.DataFrame, tree_df: pd.DataFrame) -> 
          (tree_df['tree_dcy_class_brdlf'] >= _DEAD_DECAY_THRESHOLD_BROADLEAF))
     )
     no_height = tree_df['tree_ht'].isna()
-    no_dbh = ~(tree_df['tree_dbh'] > 0)
+    has_dbh = tree_df['tree_dbh'] > 0
     unique_ids = _resolve_parent_unique_ids(df, tree_df['ParentGlobalID'])
     issues = (
-        (decayed & no_height & ~no_dbh, logger.warning, 'decayed_tree_height_modeled',
+        (decayed & no_height & has_dbh, logger.warning, 'decayed_tree_height_modeled',
          'no measured height, so the height was modelled from the DBH'),
-        (decayed & no_height & no_dbh, logger.error, 'decayed_tree_not_modellable',
-         'neither a height nor a DBH, so the height cannot be modelled and no biomass is calculated'),
-        (decayed & ~no_height & no_dbh, logger.error, 'decayed_tree_dbh_missing',
-         'no DBH, so no biomass is calculated'),
     )
     for mask, log, code, text in issues:
         for unique_id, trees in tree_df[mask].groupby(unique_ids[mask], dropna=False, sort=False):
@@ -2582,21 +2618,25 @@ def process_trees(
         gen_conpyro_df: bool,
         tree_sampling_params: dict | None = None,
         selected_plot_ids: set[str] | None = None,
-        parent_df: pd.DataFrame | None = None
+        parent_df: pd.DataFrame | None = None,
+        crown_fire_intensity_model: str = 'Thomas'
 ) -> tuple[pd.DataFrame, list, pd.DataFrame]:
     """
     Get the tree data from CSV files.
 
     :param in_folder: Path to the form folder of input tables, or a resolved FormSource.
     :param out_folder: Path to the folder where output CSV files will be saved.
-    :param surface_fire_intensity_model: Model to use for calculating surface fireline intensity (default is 'Byram').
-        Options: ['Byram', 'Thomas']
+    :param surface_fire_intensity_model: Model to use for calculating surface fireline intensity (default is 'Thomas').
+        Options: ['Thomas', 'Byram']. Byram overestimates surface intensity relative to crown intensity (see
+        _calc_tree_fire_attributes()).
     :param stand_summary_params: Dictionary containing stand summary parameters.
     :param gen_conpyro_df: Boolean indicating whether to generate ConPyro DataFrame.
     :param tree_sampling_params: Sampling thresholds and optional parent protocol overrides.
     :param selected_plot_ids: Canonical IDs selecting Trees in Plot Attributes; None processes all parents.
     :param parent_df: Optional raw parent table from read_tree_parents(), with source plot keys
         and the configured protocol column preserved as literal text.
+    :param crown_fire_intensity_model: Model to use for calculating crown fireline intensity (default is 'Thomas').
+        Options: ['Thomas', 'Butler'].
     :return: Tuple containing:
         - Updated DataFrame with plot-level attributes.
         - List of columns to keep in the final DataFrame.
@@ -2694,7 +2734,9 @@ def process_trees(
     excluded_plot_ids.update(df.loc[df['GlobalID'].isin(unquantified_parents), 'unique_id'])
     # Calculate fire behavior attributes
     burned_plot_ids = _get_burned_plot_ids(df)
-    tree_df = _calc_tree_fire_attributes(tree_df, surface_fire_intensity_model, burned_plot_ids)
+    tree_df = _calc_tree_fire_attributes(
+        tree_df, surface_fire_intensity_model, burned_plot_ids, crown_fire_intensity_model
+    )
     if burned_plot_ids is not None:
         _log_char_on_unburned_plots(df, tree_df, burned_plot_ids)
     # Calculate weighted attributes

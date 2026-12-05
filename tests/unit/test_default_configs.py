@@ -29,8 +29,8 @@ def test_cpu_count_fallback_in_fresh_process(cpu_count, expected):
 def test_defaults_import_does_not_load_numeric_or_model_dependencies():
     _fresh_import(
         'import sys; import fuel_analyst.components._default_configs; '
-        'assert not {"pandas", "numpy", "pyfofem", "fuel_analyst.fuel_analyst", '
-        '"fuel_analyst.run_conpyro"}.intersection(sys.modules)'
+        'assert not {"pandas", "numpy", "pyfofem", "fuel_analyst.pipeline", '
+        '"fuel_analyst.fire_models"}.intersection(sys.modules)'
     )
 
 
@@ -39,11 +39,11 @@ def test_ffmc_terrain_effects_default_to_false():
 
 
 def test_public_default_names_reexport_the_shared_objects():
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     for name in ['default_stand_summary_dict', 'default_woody_debris_dict',
                  'default_conpyro_dict', 'default_fofem_consume_dict', 'default_tree_sampling_dict']:
         assert getattr(api, name) is getattr(defaults, name)
-    runner = importlib.import_module('fuel_analyst.run_conpyro')
+    runner = importlib.import_module('fuel_analyst.fire_models')
     assert runner.default_fire_modelling_dict is defaults.default_fire_modelling_dict
     gui = importlib.import_module('fuel_analyst.components.fofem_gui_emissions')
     assert gui.default_season_start_dict is defaults.default_season_start_dict
@@ -59,5 +59,5 @@ def test_sampling_component_does_not_import_pipeline_to_resolve_defaults():
     _fresh_import(
         'import sys; from fuel_analyst.components.tree_sampling import normalize_tree_sampling_params; '
         'assert normalize_tree_sampling_params(None)["dbh_thresholds_cm"]["large_tree_min"] == 12.5; '
-        'assert "fuel_analyst.fuel_analyst" not in sys.modules'
+        'assert "fuel_analyst.pipeline" not in sys.modules'
     )

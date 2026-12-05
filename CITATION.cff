@@ -43,9 +43,11 @@ authors:
     given-names: "Daniel D.B."
     affiliation: "Natural Resources Canada - Canadian Forest Service"
     orcid: "https://orcid.org/0000-0002-8917-8694"
-version: "0.5.2"
-date-released: "2026-12-04"
-license: Apache-2.0
+version: "0.6.0"
+date-released: "2026-12-05"
+license:
+  - Apache-2.0
+  - MIT
 repository-code: "https://github.com/gagreene/FuelAnalyst"
 keywords:
   - forest inventory

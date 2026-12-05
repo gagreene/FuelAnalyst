@@ -55,14 +55,14 @@ def test_missing_cover_without_plot_id_uses_general_error_row(tmp_path):
 
 
 def test_skipped_stand_warning_distinguishes_density_and_type_without_assuming_zero_cover(caplog):
-    run_module = importlib.import_module('fuel_analyst.run_conpyro')
+    run_module = importlib.import_module('fuel_analyst.fire_models')
     skipped = pd.DataFrame({
         'unique_id': ['A', 'A', 'B', 'C'],
         'stand_density': [None, None, 'L', None],
         'stand_type': ['P', 'P', None, None],
         'canopy_cover': [0., 0., 25., 0.],
     })
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.run_conpyro'):
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.fire_models'):
         run_module._log_skipped_empty_stand_plots(skipped, ['stand_density', 'stand_type'])
     records = {r.unique_id: r.getMessage() for r in caplog.records}
     assert len(caplog.records) == 3

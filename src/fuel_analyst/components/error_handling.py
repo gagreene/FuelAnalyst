@@ -45,7 +45,7 @@ _LOGGER_DISPLAY_NAMES = {
     f'{_LOGGER_NAME_ROOT}.components.fofem_emissions': 'FOFEM Emissions',
     f'{_LOGGER_NAME_ROOT}.components.fofem_gui_emissions': 'FOFEM 6.9.4 Emissions',
     f'{_LOGGER_NAME_ROOT}.components.fofem_mortality': 'FOFEM Mortality',
-    f'{_LOGGER_NAME_ROOT}.run_conpyro': 'ConPyro Fire Behavior',
+    f'{_LOGGER_NAME_ROOT}.fire_models': 'ConPyro Fire Behavior',
     f'{_LOGGER_NAME_ROOT}.tools.extract_nrcan_wx': 'NRCAN Weather',
 }
 
@@ -235,7 +235,7 @@ def write_report(out_path: str, plot_df: Optional[pd.DataFrame] = None) -> None:
         id_lookup = {}
         if plot_df is not None and 'unique_id' in plot_df.columns:
             identity_cols = [c for c in _IDENTITY_COLUMNS if c in plot_df.columns]
-            # drop_duplicates() is required: run_conpyro.py passes one row per plot per
+            # drop_duplicates() is required: fire_models.py passes one row per plot per
             # weather date, and to_dict('index') raises ValueError on a non-unique index.
             id_lookup = (
                 plot_df.drop_duplicates('unique_id')

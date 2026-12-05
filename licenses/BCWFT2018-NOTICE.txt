@@ -1,3 +1,8 @@
+The notice below is reproduced from the BC CFFBPS Fuel Typing Tool
+(https://github.com/gagreene/BC_CFFBPS_FuelTyping_Tool). In FuelAnalyst it applies to the vendored
+file src/fuel_analyst/_vendor/bcwft2018.py, under the Apache License 2.0 in LICENSE.txt. The
+Supplementary_Data publication it mentions is not included in FuelAnalyst.
+
 BC CFFBPS Fuel Typing Tool
 Copyright (c) Gregory A. Greene
 

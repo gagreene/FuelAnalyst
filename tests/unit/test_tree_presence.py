@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from fuel_analyst.components import trees
-from fuel_analyst.fuel_analyst import default_stand_summary_dict
+from fuel_analyst.pipeline import default_stand_summary_dict
 
 
 def _form(tmp_path, flags=('N', 'N', 'N')):

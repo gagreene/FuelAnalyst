@@ -27,16 +27,22 @@ The core pipeline calculates:
 FuelAnalyst/
 |-- .github/workflows/            tests.yml (release-tag and manual tests) and no-ai-attribution.yml (PR check)
 |-- pyproject.toml                 Package metadata, dependencies, and pytest config
+|-- uv.lock                        Generated contributor lock file
 |-- LICENSE.txt                    Apache License 2.0
+|-- NOTICE.txt, licenses/          Third-party notices (ConPyro MIT, BCWFT2018)
+|-- CITATION.cff                   Citation metadata
+|-- scripts/                       Maintenance scripts (vendor refresh, FOFEM runtime refresh, wheel check, attribution hook)
 |-- packages/fofem694-runtime/    Optional Windows FOFEM 6.9.4 runtime wheel
 |-- src/fuel_analyst/
 |   |-- __init__.py                Lazily loaded public API
-|   |-- fuel_analyst.py            Survey123 orchestrator and default re-exports
+|   |-- pipeline.py                Survey123 orchestrator (fuel_analyst()) and default re-exports
+|   |-- fuel_analyst.py            Deprecated alias of pipeline.py (since 0.6.0)
 |   |-- tools/                     Optional supporting scripts
 |   |   |-- extract_nrcan_wx.py    NRCAN raster extraction
 |   |   |-- fbp_fuel_type.py       BC FBP fuel typing
 |   |   |-- merge_wx_data.py       Plot/weather merge
-|   |-- run_conpyro.py             ConPyro and FOFEM orchestration
+|   |-- fire_models.py             ConPyro and FOFEM orchestration (run_conpyro())
+|   |-- run_conpyro.py             Deprecated alias of fire_models.py (since 0.6.0)
 |   |-- _vendor/                   Vendored BCWFT2018 module and ConPyro package
 |   |-- components/
 |   |   |-- _default_configs.py    All default configuration dictionaries (stdlib only)
@@ -61,9 +67,11 @@ FuelAnalyst/
 |-- models/photoload/              Reproducible PhotoLoad model-development workflow
 |-- examples/
 |   |-- data/                     Checked-in example inputs
+|   |-- run_fuel_analyst_conpyro_demo.py, run_fuel_analyst_cfis_demo.py   Standalone demos
+|   |-- weather_pipeline/         Weather extraction and merge regeneration script
 |   |-- generate_multiformat_example_datasets.py   Writes the example data in every input format
 |   |-- tutorial/                 Notebook and editor setup guide
-|   `-- results/                  Ignored generated outputs
+|   `-- results/                  Generated outputs (not tracked)
 |-- tests/                         Unit, integration, regression, and test data
 `-- docs/                          Technical reference, architecture, contribution procedures, release notes, and Survey123 forms
 ```
@@ -165,7 +173,9 @@ console-script entry points.
 
 ## Core modules
 
-### `fuel_analyst.py`
+### `pipeline.py`
+
+Named `fuel_analyst.py` before 0.6.0. A module named like the package and its function made `from fuel_analyst import fuel_analyst` return the module, so the code moved here. `fuel_analyst.py` and `run_conpyro.py` remain as deprecated aliases: importing one warns and replaces itself in `sys.modules` with `pipeline` or `fire_models`, so both paths give the same module object. The package `__init__.py` uses a module subclass whose `__setattr__` ignores the import system binding those submodules over the public names, so `fuel_analyst.fuel_analyst` and `fuel_analyst.run_conpyro` stay the functions whatever was imported first (`tests/unit/test_public_api_imports.py` checks this in fresh interpreters).
 
 The main orchestrator re-exports the default stand-summary, woody-debris, ConPyro,
 FOFEM-consumption and tree-sampling dictionaries from `components/_default_configs.py`. It processes Plot
@@ -180,7 +190,7 @@ FOFEM classes are added. Those merges leave caller-supplied
 
 Defines all seven default configuration dictionaries once, including shared season starts for both emission routes. It imports only standard-library `os`; importing it does not load pandas, NumPy, pyfofem or an orchestrator. The default worker count is `max(1, (os.cpu_count() or 2) - 1)`, which returns one worker when CPU count is unavailable.
 
-Public imports remain unchanged: five dictionaries are re-exported from `fuel_analyst.py`, fire-modelling defaults from `run_conpyro.py`, and season defaults from both emission modules. These names initially refer to the same objects as the private module. Entry points resolve `None` from their own public names and pass configuration down as arguments; components use shared defaults only for fallback/normalization.
+Public imports remain unchanged: five dictionaries are re-exported from `pipeline.py`, fire-modelling defaults from `fire_models.py`, and season defaults from both emission modules. These names initially refer to the same objects as the private module. Entry points resolve `None` from their own public names and pass configuration down as arguments; components use shared defaults only for fallback/normalization.
 
 In-place mutation of a shared dictionary is visible through all its aliases. Rebinding a public name is different: `fuel_analyst()` and `run_conpyro()` honor their own rebound names when resolving `None`, but a direct `tree_sampling.normalize_tree_sampling_params(None)` call retains the imported shared default. Prefer explicit arguments and deep copies for per-run changes. Rebinding the orchestrator's name does not update component aliases.
 
@@ -341,7 +351,9 @@ archives, optionally uses BC Wildfire Service ecodivision season dates, and can
 calculate per-plot percentiles. It writes `<out_file_name>.csv`, shapefile
 sidecars, and `<out_file_name>_errors.csv`.
 
-### `run_conpyro.py`
+### `fire_models.py`
+
+Named `run_conpyro.py` before 0.6.0 (see `pipeline.py`).
 
 Runs ConPyro per row with a configurable worker count, calculates flame
 components, and optionally runs pyfofem tree mortality. Emissions use either
@@ -395,7 +407,7 @@ flowchart TD
     end
 
     HUB --> PD["Merged<br/>plot table"]
-    HUB --> FORMCSV["Per-form survey_0.csv"]
+    HUB --> FORMCSV["Per-form processed tables<br/>(survey_0.csv and repeat tables)"]
     HUB --> ER["fuelanalyst_errors.csv"]
     HUB --> MT["master_tree_df.csv<br/>(from Trees)"]
     PD --> MF["master_fuel_df.csv"]
@@ -582,8 +594,9 @@ are requested, before `run_conpyro()`.
 
 The GUI mortality hand-off is generated only when `gen_fofem_gui_app_tree_df=True` and a processed `master_tree_df`
 exists. There is no global missing-Trees exception. Whenever GUI mortality is requested,
-`fuel_analyst._log_missing_tree_mortality_inputs()` warns per selected plot for missing, empty, or unmatched
-Trees parents (`fofem_gui_missing_tree_parent`). Combined requests retain this GUI-specific warning alongside
+`fuel_analyst._log_missing_tree_parents()` warns per selected plot for missing, empty, or unmatched
+Trees parents (`fofem_gui_missing_tree_parent` when GUI mortality is requested; `id_missing_from_form` for
+inventory-only runs). Combined requests retain this GUI-specific warning alongside
 the shared Trees eligibility error. Without a processed `master_tree_df`, they produce no GUI mortality file.
 
 `keep_columns` remains additive: skipped or unselected components do not add
@@ -637,7 +650,7 @@ interchangeable:
   a dead tree with no crown base height) does not dilute the mean, and a plot
   where no tree has a value gets a missing mean instead of 0.
 - Flame length and fire intensity are calculated only for burned plots
-  (`treatment_type` of `burned`, ignoring case and spaces; see
+  (`treatment_type` of `burned`, ignoring case and surrounding spaces; see
   `_get_burned_plot_ids`). Trees of other plots are left missing, so unburned
   plots have missing stand values. A valid tree (one with a basal area) of a
   burned plot with no bark char height is recorded as 0, and records without a
@@ -652,12 +665,26 @@ interchangeable:
 - Dead sapling CBH is missing by design; live-only crown/FSG aggregations exclude
   those records.
 - Survey value `tree_bark_char_high == 444` means full-height char. The code
-  replaces it with tree height before deriving flame length and crown-fire
-  intensity, so `444` is not treated as a physical height.
+  replaces it with tree height, so `444` is not treated as a physical height.
+  A char height equal to the tree's own height counts as full height too
+  (`full_ht_mask` in `_calc_tree_fire_attributes()`).
+- Flame length is 1.8 times the char height, except for full-height trees,
+  which are treated as fully engulfed (active crown fire) with a flame length
+  of 2.5 times their own height (`_CROWN_FLAME_LENGTH_HEIGHT_RATIO`, after
+  Tymstra et al. 2010 and Alexander and Cruz 2011). Intensity comes from the
+  inverted flame length equations. `surface_fire_intensity_model` selects
+  Thomas (default) or Byram for surface trees, and `crown_fire_intensity_model`
+  selects Thomas (default, on the full flame length) or Butler (on the 1.5
+  times height above the canopy, as that model defines flame length) for
+  full-height trees. Both arguments flow from `fuel_analyst()` through
+  `trees.process_trees()`. With Thomas on both sides a full-height tree always
+  has higher intensity than a surface tree of the same height, whereas Byram
+  grows faster with flame length and can exceed the crown value. Passive and
+  intermittent crowning are not distinguished.
 
 ### Tree sampling configuration
 
-`components/_default_configs.py` defines `default_tree_sampling_dict` with all other default configuration dictionaries. `fuel_analyst.py` re-exports that object, and `tree_sampling.py` imports it from its sibling module and deep-copies it before validation. There is no upward or lazy import from the component to the orchestrator. The optional `tree_sampling_params` flows through `fuel_analyst()` to `trees.process_trees()` and `_calc_tree_density()`. `normalize_tree_sampling_params()` is shared, defensive and idempotent; each entry point deep-copies rather than maintaining separate validation policies. Dictionary errors use `_report_tree_sampling_error()` to log, write the report and raise before form processing.
+`components/_default_configs.py` defines `default_tree_sampling_dict` with all other default configuration dictionaries. `pipeline.py` re-exports that object, and `tree_sampling.py` imports it from its sibling module and deep-copies it before validation. There is no upward or lazy import from the component to the orchestrator. The optional `tree_sampling_params` flows through `fuel_analyst()` to `trees.process_trees()` and `_calc_tree_density()`. `normalize_tree_sampling_params()` is shared, defensive and idempotent; each entry point deep-copies rather than maintaining separate validation policies. Dictionary errors use `_report_tree_sampling_error()` to log, write the report and raise before form processing.
 
 The resolver receives only unambiguous parents referenced by surviving required records after species exclusion and sapling merging. It returns index-aligned thresholds and `sampling_issue_code`; invalid or missing protocol labels produce missing thresholds without raising. `_log_tree_sampling_issues()` logs once per affected plot and returns canonical IDs that join the existing tree-exclusion set. Protocol-invalid density stays NaN instead of taking the legacy zero-density fallback, and per-area outputs are remasked after calculations. The generic density logger skips the protocol code to avoid duplicate errors and an incorrect zero-density message.
 
@@ -687,8 +714,9 @@ With all three flags `N`, density, basal-area and biomass/canopy-load sums are z
 `summary_permutation` supports `all`, `exact`, and `combined`. The `combined`
 mode removes `total`, treats `live` plus `dead` as any status and `conifer` plus
 `broadleaf` as any type, then combines remaining filters with AND. A
-`total`-only combined request is rejected and reported as a Trees configuration
-error before form processing. The [README configuration guide](../README.md#configuration)
+`total`-only combined request (`combined_summary_total_only`) and any other
+`summary_permutation` value (`invalid_summary_permutation`) are rejected and reported
+as Trees configuration errors before form processing. The [README configuration guide](../README.md#configuration)
 shows the output groups for all nonempty status/type subsets.
 
 `fuel_analyst()` merges ConPyro and FOFEM stand entries before applying
@@ -855,7 +883,10 @@ consumption input paths plus the `fofem` optional dependency.
 demo input (2005-2024 NRCAN weather for the 20 example plots), tracked via Git
 LFS. `examples/run_fuel_analyst_conpyro_demo.py` is the primary standalone
 demo — `fuel_analyst()` then `run_conpyro()` (default `cfo_model`) against
-committed data alone, no NRCAN archive access needed.
+committed data alone, no NRCAN archive access needed. It first replaces the
+committed weather file's plot and fuel columns with the fresh `conpyro_df.csv`
+(written as `examples/results/conpyro/conpyro_df_wx_current.csv`) and models that
+file, so the committed file's stale fuel attributes are never used.
 `examples/run_fuel_analyst_cfis_demo.py` is the same, but for the CFIS
 (`cfo_model=10`) crown-fire model, which additionally requires a real FBP
 fuel type (`examples/data/fbp_fuel_typing/fbp_prep_df.csv`, user-filled
@@ -879,9 +910,9 @@ default suite locally against the latest PR commit and record the result in
 the PR description, as required by the
 [contribution procedures](CONTRIBUTION_PROCEDURES.md). The GitHub `Tests`
 workflow runs on pushed `v*` release tags or deliberate manual dispatch, not
-automatically on PRs. Files under `development` record design and implementation
-work. Their code snippets and planned filenames may describe an earlier state;
-this file, the README, tests, and production code define current behavior.
+automatically on PRs. Local, untracked planning notes (the gitignored
+`development/` folder) may describe an earlier state; this file, the README,
+tests, and production code define current behavior.
 
 
 ### ConPyro 0.3.0 vendor update
@@ -890,7 +921,7 @@ The active vendor pin is ConPyro `v0.3.0` at `b388db795b654c7ade80cf3ed342eb6e97
 
 `_single_run_fire_behavior()` supplies the date-derived season when the FuelAnalyst season setting is `None` and a weather date is available. ConPyro 0.3 otherwise treats missing season as missing forest moisture context and uses FFMC moisture. The wrapper passes explicit seasons and CSV selections through to the engine.
 
-### ConPyro upstream refresh (2026-11-06)
+### ConPyro 0.2.0 refresh (2026-11-06, superseded by 0.3.0)
 
 The 2026-11-06 refresh pinned ConPyro 0.2.0 at `b5d98e873402b86037ef8a2229b76888fc1cfbb3`. The generated package matches upstream `src/conpyro` with tests/caches excluded. Real `run_conpyro()` regressions cover zero-CBD surface-only outputs for crown models 1 and 2; existing default-model, CFIS and other documented surface-model tests remain in use. All 19 default comparison CSVs, including 51,968 fire rows, were byte-identical to the previous pin. Optional FOFEM execution was disabled in that comparison.
 

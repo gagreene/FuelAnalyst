@@ -35,7 +35,7 @@ from fuel_analyst.components.trees import (
     _round_plot_data,
     _round_tree_data,
 )
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 
 def test_calc_plot_multipliers_classifies_invalid_source_values():
@@ -231,8 +231,56 @@ def test_calc_tree_fire_attributes_uses_crown_sentinel_and_surface_model():
     })
     result = _calc_tree_fire_attributes(df, 'Thomas')
     assert result.loc[0, 'tree_bark_char_high'] == 10.0
-    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((18.0 / 0.0175) ** 1.5)
+    # A fully engulfed tree has a flame length of 2.5 times its own height (Thomas on the full flame length)
+    assert result.loc[0, 'tree_flame_length'] == pytest.approx(25.0)
+    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((25.0 / 0.0267) ** 1.5)
+    assert result.loc[1, 'tree_flame_length'] == pytest.approx(3.6)
     assert result.loc[1, 'tree_fire_intensity'] == pytest.approx((3.6 / 0.0267) ** 1.5)
+
+
+def test_calc_tree_fire_attributes_defaults_to_thomas_for_surface_and_crown_fires():
+    df = pd.DataFrame({
+        'tree_bark_char_high': [444.0, 2.0],
+        'tree_ht': [10.0, 10.0],
+    })
+    result = _calc_tree_fire_attributes(df)
+    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((25.0 / 0.0267) ** 1.5)
+    assert result.loc[1, 'tree_fire_intensity'] == pytest.approx((3.6 / 0.0267) ** 1.5)
+
+
+def test_calc_tree_fire_attributes_byram_surface_option():
+    df = pd.DataFrame({'tree_bark_char_high': [444.0, 2.0], 'tree_ht': [10.0, 10.0]})
+    result = _calc_tree_fire_attributes(df, 'Byram')
+    assert result.loc[1, 'tree_fire_intensity'] == pytest.approx((3.6 / 0.0775) ** (1 / 0.46))
+    # The crown model is independent of the surface model
+    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((25.0 / 0.0267) ** 1.5)
+
+
+def test_calc_tree_fire_attributes_butler_crown_option_uses_flame_above_the_canopy():
+    df = pd.DataFrame({'tree_bark_char_high': [444.0, 2.0], 'tree_ht': [10.0, 10.0]})
+    result = _calc_tree_fire_attributes(df, crown_fire_intensity_model='Butler')
+    # The reported flame length stays the full 2.5 x height; Butler is evaluated on the 1.5 x height above the canopy
+    assert result.loc[0, 'tree_flame_length'] == pytest.approx(25.0)
+    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((15.0 / 0.0175) ** 1.5)
+    assert result.loc[1, 'tree_fire_intensity'] == pytest.approx((3.6 / 0.0267) ** 1.5)
+
+
+def test_calc_tree_fire_attributes_crown_height_ratio_uses_each_trees_own_height():
+    df = pd.DataFrame({'tree_bark_char_high': [444.0, 20.0], 'tree_ht': [8.0, 20.0]})
+    result = _calc_tree_fire_attributes(df)
+    # Char equal to the tree's own height is also a fully engulfed tree
+    assert result['tree_flame_length'].tolist() == pytest.approx([20.0, 50.0])
+
+
+def test_calc_tree_fire_attributes_thomas_keeps_crown_intensity_above_surface_intensity():
+    heights = np.array([2.0, 5.0, 10.0, 15.0, 25.0])
+    surface = pd.DataFrame({'tree_bark_char_high': heights * 0.999, 'tree_ht': heights})
+    crown = pd.DataFrame({'tree_bark_char_high': heights, 'tree_ht': heights})
+    surface_result = _calc_tree_fire_attributes(surface, 'Thomas')['tree_fire_intensity']
+    crown_result = _calc_tree_fire_attributes(crown, 'Thomas')['tree_fire_intensity']
+    assert (crown_result.to_numpy() > surface_result.to_numpy()).all()
+    # (2.5 / 1.8) ** 1.5 is the smallest crown to surface ratio, reached when char just falls short of the top
+    assert (crown_result.to_numpy() / surface_result.to_numpy()).min() == pytest.approx((2.5 / 1.8) ** 1.5, rel=0.01)
 
 
 def test_calc_tree_fsg_handles_live_dead_and_overlapping_fuel_beds():
@@ -363,6 +411,18 @@ def test_calc_tree_fire_attributes_warns_for_truly_invalid_model(caplog):
         _calc_tree_fire_attributes(tree_df, surface_fire_intensity_model='not_a_model')
     assert len(caplog.records) == 1
     assert 'Invalid surface fireline intensity model' in caplog.records[0].message
+
+
+def test_calc_tree_fire_attributes_warns_for_invalid_crown_model(caplog):
+    tree_df = pd.DataFrame({
+        'tree_bark_char_high': [10.0], 'tree_bark_char_low': [0.0],
+        'tree_ht': [10.0],
+    })
+    with caplog.at_level(logging.WARNING, logger='fuel_analyst.components.trees'):
+        result = _calc_tree_fire_attributes(tree_df, crown_fire_intensity_model='not_a_model')
+    assert len(caplog.records) == 1
+    assert 'Invalid crown fireline intensity model' in caplog.records[0].message
+    assert result.loc[0, 'tree_fire_intensity'] == pytest.approx((25.0 / 0.0267) ** 1.5)
 
 
 def test_tree_classification_boundaries_and_decay_combination():
@@ -727,41 +787,29 @@ def test_a_highly_decayed_tree_without_a_height_is_modelled_from_its_dbh_and_rep
     assert 'tree_id 7' in record.getMessage() and 'modelled from the DBH' in record.getMessage()
 
 
-def test_a_highly_decayed_tree_with_neither_dbh_nor_height_is_reported_as_not_modellable(caplog):
-    df, tree_df, params = _decayed_trees([['g1', 4, 'FDI', 9, np.nan, np.nan, np.nan, 50.0]])
-    tree_df = _calc_tree_missing_heights(tree_df, params)
-    assert not tree_df.loc[0, 'tree_ht_modeled'] > 0
-    with caplog.at_level(logging.WARNING, logger='fuel_analyst.components.trees'):
-        _log_decayed_tree_height_issues(df, tree_df)
-    [record] = caplog.records
-    assert record.levelno == logging.ERROR
-    assert (record.unique_id, record.issue_code) == ('P1', 'decayed_tree_not_modellable')
-    assert 'tree_id 4' in record.getMessage() and 'no biomass is calculated' in record.getMessage()
-
-
-def test_a_highly_decayed_tree_with_a_height_but_no_dbh_is_reported_as_an_error(caplog):
-    df, tree_df, params = _decayed_trees([['g1', 6, 'FDI', 8, np.nan, np.nan, 14.0, 50.0]])
+def test_a_highly_decayed_tree_without_a_dbh_is_left_to_the_missing_dbh_report(caplog):
+    # In a real run a tree with no DBH gets a density of 0 and is reported as missing_tree_dbh by the density
+    # report, so the decayed-tree report does not repeat it, with or without a height
+    df, tree_df, params = _decayed_trees([
+        ['g1', 4, 'FDI', 9, np.nan, np.nan, np.nan, 0.0],
+        ['g1', 6, 'FDI', 8, np.nan, np.nan, 14.0, 0.0],
+    ])
     tree_df = _calc_tree_missing_heights(tree_df, params)
     with caplog.at_level(logging.WARNING, logger='fuel_analyst.components.trees'):
         _log_decayed_tree_height_issues(df, tree_df)
-    [record] = caplog.records
-    assert record.levelno == logging.ERROR
-    assert (record.unique_id, record.issue_code) == ('P1', 'decayed_tree_dbh_missing')
-    assert 'tree_id 6' in record.getMessage() and 'no DBH, so no biomass is calculated' in record.getMessage()
+    assert caplog.records == []
 
 
 def test_the_decayed_tree_report_names_every_tree_of_a_plot_once_per_issue(caplog):
     df, tree_df, params = _decayed_trees([
         ['g1', 1, 'FDI', 7, np.nan, 25.0, np.nan, 50.0],
         ['g1', 2, 'AT', np.nan, 5, 20.0, np.nan, 50.0],
-        ['g1', 3, 'FDI', 8, np.nan, np.nan, np.nan, 50.0],
         ['g2', 5, 'FDI', 7, np.nan, 25.0, np.nan, 50.0],
     ])
     with caplog.at_level(logging.WARNING, logger='fuel_analyst.components.trees'):
         _log_decayed_tree_height_issues(df, _calc_tree_missing_heights(tree_df, params))
     messages = {(r.unique_id, r.issue_code): r.getMessage() for r in caplog.records}
-    assert set(messages) == {('P1', 'decayed_tree_height_modeled'), ('P1', 'decayed_tree_not_modellable'),
-                             ('P2', 'decayed_tree_height_modeled')}
+    assert set(messages) == {('P1', 'decayed_tree_height_modeled'), ('P2', 'decayed_tree_height_modeled')}
     assert messages[('P1', 'decayed_tree_height_modeled')].startswith('2 highly decayed trees have')
     assert 'tree_id 1, 2' in messages[('P1', 'decayed_tree_height_modeled')]
     assert messages[('P2', 'decayed_tree_height_modeled')].startswith('1 highly decayed tree has')

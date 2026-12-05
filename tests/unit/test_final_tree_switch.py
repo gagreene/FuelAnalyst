@@ -48,7 +48,7 @@ def test_dead_only_coverage_rejects_unknown_or_invalid_live_sapling_count(live_c
 
 @pytest.mark.parametrize('kind', ['empty', 'unmatched'])
 def test_gui_only_missing_parents_are_reported(tmp_path, kind):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = tmp_path / 'in'
     plot = source / '1_Plot_Attributes'
     plot.mkdir(parents=True)
@@ -82,7 +82,7 @@ def test_marker_attachment_uses_identity_after_frame_reordering():
 
 
 def test_model_preparation_does_not_destroy_plain_stand_values():
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     frame = pd.DataFrame({'unique_id': ['dead'], 'form_select': ['trees'],
                           '_tree_parent_present': [True], 'conpyro_live_trees_present': [None],
                           'stand_dens_tpha_dead_sum': [25.], 'stand_wood_kgpm2_dead_sum': [2.]})
@@ -93,7 +93,7 @@ def test_model_preparation_does_not_destroy_plain_stand_values():
 
 
 def test_partial_by_weather_warning_counts_only_affected_scenarios(caplog):
-    module = importlib.import_module('fuel_analyst.run_conpyro')
+    module = importlib.import_module('fuel_analyst.fire_models')
     frame = pd.DataFrame({'unique_id': ['plot'] * 3, 'surface_fuel_type': ['forest_floor'] * 3,
                           'duff_fuel_load': [1.] * 3, 'litter_fuel_load': [1.] * 3,
                           'woody_fuel_load': [0.1] * 3, 'bui': [20., np.nan, 30.]})
@@ -105,7 +105,7 @@ def test_partial_by_weather_warning_counts_only_affected_scenarios(caplog):
 
 
 def test_plain_workflow_does_not_apply_model_eligibility(monkeypatch, tmp_path):
-    api = importlib.import_module('fuel_analyst.fuel_analyst')
+    api = importlib.import_module('fuel_analyst.pipeline')
     source = Path(__file__).resolve().parents[2] / 'examples/data/Survey123_Data'
     uid = helper.get_unique_id(pd.read_csv(source / '3_Trees/survey_0.csv')).unique_id.iloc[0]
     plots = pd.DataFrame({'unique_id': [uid], 'form_select': ['trees']})
@@ -152,7 +152,7 @@ def test_unchecked_unsupported_substrate_reports_surface_warning(caplog):
 
 @pytest.mark.parametrize('model_outputs', [False, True])
 def test_unknown_live_count_retains_measured_dead_inventory(tmp_path, model_outputs):
-    from fuel_analyst.fuel_analyst import default_stand_summary_dict
+    from fuel_analyst.pipeline import default_stand_summary_dict
     schema = Path(__file__).resolve().parents[2] / 'examples/data/Survey123_Data/3_Trees'
     parents = pd.read_csv(schema / 'survey_0.csv').iloc[[0]].copy()
     parents['GlobalID'] = 'parent'

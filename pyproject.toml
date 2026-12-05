@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "fuel-analyst"
-version = "0.5.2"
+version = "0.6.0"
 description = "Calculates fuel loads and fire model inputs (ConPyro, CFIS, FOFEM) from forest fuel inventory data"
 readme = {file = "README.md", content-type = "text/markdown"}
 requires-python = ">=3.11"
@@ -100,6 +100,8 @@ fuel_analyst = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# pytest defaults plus "results": tests/results holds local runtime output, never tests
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "results"]
 markers = [
     "integration: tests interactions between FuelAnalyst components",
     "regression: preserves behavior for confirmed defects",
