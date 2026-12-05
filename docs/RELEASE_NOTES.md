@@ -11,7 +11,7 @@ This is a minor release: fireline intensity from bark char height is recalculate
 - **Update imports.** Import the functions from the package root (`from fuel_analyst import fuel_analyst, run_conpyro`), and use `fuel_analyst.pipeline` and `fuel_analyst.fire_models` for the default dictionaries. The old module paths still work with a `DeprecationWarning`, but `import fuel_analyst.fuel_analyst as m` and attribute chains through the package now give the function. Logging configuration that names the `fuel_analyst.run_conpyro` logger must use `fuel_analyst.fire_models`.
 - **Check stand summary configurations.** A `summary_permutation` other than `'all'`, `'exact'`, or `'combined'` now stops the run (`invalid_summary_permutation`) instead of being treated as `'all'`.
 - **Update error-report filters.** The issue codes `decayed_tree_not_modellable` and `decayed_tree_dbh_missing` are removed; `invalid_summary_permutation` is new.
-- **Republish the Plants and Regen form** so it shows the corrected labels of BEVU, CARO, and HYPE. Existing exports need no change, since they store species codes.
+- **Republish the Plants and Regen form** (version `2026.12.05`) so it shows the corrected labels of BEVU, CARO, and HYPE. Existing exports need no change, since they store species codes.
 - **Review FOFEM consumption inputs.** `CoverGroup` changes for sagebrush shrublands (now `Sagebrush`) and HE plots (now `GrassGroup`), and `FuelCategory` now ignores the case of `treatment_type`.
 
 ### Changes
