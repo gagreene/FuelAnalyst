@@ -947,7 +947,7 @@ names. `_calc_stand_attributes()` in
 | --- | --- | --- |
 | `dens`, `ba` | `tree_dens_ha`, `tree_ba_ha` | Per-hectare density and basal area. |
 | `cfl`, `foliage`, `branches`, `wood`, `bark` | `tree_<att>_cnbe_ha` | Crown fuel loads per hectare from the CNBE biomass equations. |
-| `ht`, `cbh`, `dcbh`, `fsg`, `flame_length`, `fire_intensity` | `tree_<att>_wtd` for `sum` and `mean`; `tree_<att>` for `min` and `max` | Basal-area-weighted; `mean` is the BA-weighted stand mean, taken over the trees that have a value (a plot where no tree has a value gets a missing mean, not 0). `flame_length` and `fire_intensity` are calculated only for burned plots (`treatment_type` is `burned`): unburned plots are missing, and a valid tree of a burned plot with no bark char height is recorded as 0. |
+| `ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity` | `tree_<att>_wtd` for `sum` and `mean`; `tree_<att>` for `min` and `max` | Basal-area-weighted; `mean` is the BA-weighted stand mean, taken over the trees that have a value (a plot where no tree has a value gets a missing mean, not 0). `flame_length` and `fire_intensity` are calculated only for burned plots (`treatment_type` is `burned`): unburned plots are missing, and a valid tree of a burned plot with no bark char height is recorded as 0. |
 | `cbd` | `tree_cfl_cnbe_ha` | Special case: ignores `metrics` and returns canopy fuel load divided by the BA-weighted crown depth. Its output name has no metric suffix. |
 | `foliage_fofem`, `branches_fofem` | `tree_<att>` | Used by `default_fofem_consume_dict`; these entries omit `att_source`, so the key is used. |
 

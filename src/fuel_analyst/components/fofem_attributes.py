@@ -187,11 +187,12 @@ def gen_fofem_consumption_df(
         np.where(df['dom_substrate'].isin(['HF', 'HG', 'HE']), 'GrassGroup', '""')))))
     )
 
-    # Assign FuelCategory based on treatment type
+    # Assign FuelCategory based on treatment type, ignoring case and surrounding spaces (as the burned-plot test does)
+    treatment = df['treatment_type'].astype('string').str.strip().str.lower()
     fofem_fuel_category = np.where(
-        df.treatment_type.isin(['untreated', 'burned']),
+        treatment.isin(['untreated', 'burned']).fillna(False),
         'Natural',
-        np.where(df.treatment_type == 'treated', 'Slash', 'Piles')
+        np.where(treatment.eq('treated').fillna(False), 'Slash', 'Piles')
     )
 
     # Conversion factors from the SI source values (kg/m2, cm) to Imperial (US short tons/acre, in);
