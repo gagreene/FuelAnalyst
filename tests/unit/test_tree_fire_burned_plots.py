@@ -160,3 +160,19 @@ def test_stand_mean_is_unchanged_when_every_tree_has_a_value() -> None:
     result = _stand_means(tree_df, ['p'], 'cbh')
 
     assert result.loc['p', 'stand_cbh_m_mean'] == pytest.approx((4.0 * 10 + 2.0 * 5) / 15)
+
+
+def test_stand_cbd_crown_depth_mean_ignores_the_basal_area_of_trees_without_a_crown_depth() -> None:
+    """A live tree with no crown depth must not lower the mean crown depth and so raise the stand CBD."""
+    tree_df = _cbh_tree_df([('p', 'L', 4.0, 10.0), ('p', 'L', np.nan, 10.0)])
+    tree_df['tree_crwn_dpth'] = [4.0, np.nan]
+    tree_df['tree_cfl_cnbe_ha'] = [2.0, 0.0]
+
+    result = _stand_means(tree_df, ['p'], 'cbd')
+
+    # The DBH 0-5 cm class holds no tree, so its value is missing
+    cbd_columns = [c for c in result.columns if c.startswith('stand_cbd_') and 'dbh0-5' not in c]
+    assert cbd_columns
+    for column in cbd_columns:
+        # canopy fuel load 2.0 kg/m2 over the 4 m crown depth of the only tree that has one
+        assert result.loc['p', column] == pytest.approx(0.5)

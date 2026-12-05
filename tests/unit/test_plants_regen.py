@@ -1,5 +1,6 @@
 import logging
 import os
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -77,15 +78,20 @@ def test_calc_pc_flammable_treats_one_missing_value_as_zero(caplog):
 
 
 def test_calc_plants_fccs_fofem_attributes_aggregates_duplicate_shrubs():
+    # Sagebrush is recognized by its species code; in plant_photoload.csv ARTR uses the VASC PhotoLoad series
     row = {'dom_substrate': 'SL'}
     for i in range(1, 6):
+        row[f'pc_species_{i}'] = None
         row[f'pc_species_{i}_label'] = None
         row[f'pc_species_{i}_plCode'] = None
         row[f'pc_species_{i}_pct'] = 0
     row.update({
-        'pc_species_1_label': 'Shrub', 'pc_species_1_plCode': 'ARTR', 'pc_species_1_pct': 60,
-        'pc_species_2_label': 'Shrub', 'pc_species_2_plCode': 'ARTR', 'pc_species_2_pct': 20,
-        'pc_species_3_label': 'Shrub', 'pc_species_3_plCode': 'VAGL', 'pc_species_3_pct': 20,
+        'pc_species_1': 'ARTR', 'pc_species_1_label': '[Shrub] ARTR - big sagebrush',
+        'pc_species_1_plCode': 'VASC', 'pc_species_1_pct': 60,
+        'pc_species_2': 'ARTR', 'pc_species_2_label': '[Shrub] ARTR - big sagebrush',
+        'pc_species_2_plCode': 'VASC', 'pc_species_2_pct': 20,
+        'pc_species_3': 'VAGL', 'pc_species_3_label': '[Shrub] VAGL - black huckleberry',
+        'pc_species_3_plCode': 'VAGL', 'pc_species_3_pct': 20,
     })
     result, keep = _calc_plants_fccs_fofem_attributes(pd.DataFrame([row]))
     assert result.loc[0, 'fccs_shrub_species'] == 'ARTR:80.0 | VAGL:20.0'
@@ -747,3 +753,16 @@ def test_form_functional_group_choices_are_the_species_table_groups_except_tree(
     # 'Unknown' is the extra choice for a crew that cannot say which group a species belongs to
     assert {r['name'] for r in choices} == (set(_species_table()['func_group'].dropna()) - {'Tree'}) | {'Unknown'}
     assert all(r['name'] == r['label'] for r in choices)
+
+
+def test_plant_photoload_label_group_matches_func_group():
+    # The label prefix sets the grass, herb and forb, and shrub subtotals, and func_group sets the group averaged for
+    # OTHER estimates, so a species must not belong to two groups
+    table = pd.read_csv(
+        Path(__file__).resolve().parents[2] / 'src' / 'fuel_analyst' / 'supporting_data' / 'plant_photoload.csv',
+        keep_default_na=False,
+    )
+    prefix = table['label'].str.extract(r'^\[([^\]]+)\]')[0]
+    listed = prefix.notna() & table['func_group'].ne('')
+    mismatched = table.loc[listed & prefix.ne(table['func_group']), 'name'].tolist()
+    assert mismatched == []

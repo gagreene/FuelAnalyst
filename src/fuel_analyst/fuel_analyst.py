@@ -202,12 +202,25 @@ def _report_tree_sampling_error(error: tree_sampling.TreeSamplingError, out_dir:
 
 
 def _validate_stand_summary_permutations(stand_summary_params: dict, out_dir: str) -> None:
-    """Report and reject combined stand summaries with no usable tree group.
+    """Report and reject unknown summary permutations and combined stand summaries with no usable tree group.
 
     :param stand_summary_params: Configured stand attributes and summary modes.
     :param out_dir: Directory for the run's error report.
     :return: None. Writes fuelanalyst_errors.csv before rejecting invalid input.
     """
+    unknown_modes = [
+        name for name, params in stand_summary_params.items()
+        if params.get('summary_permutation', 'all') not in ('all', 'exact', 'combined')
+    ]
+    if unknown_modes:
+        message = (
+            "summary_permutation must be 'all', 'exact', or 'combined' for: " + ', '.join(unknown_modes)
+        )
+        error_handling.get_logger('trees').error(
+            message, extra={'issue_code': 'invalid_summary_permutation'}
+        )
+        error_handling.write_report(os.path.join(out_dir, 'fuelanalyst_errors.csv'))
+        raise ValueError(message)
     invalid_attributes = [
         name for name, params in stand_summary_params.items()
         if params.get('summary_permutation', 'all') == 'combined'
@@ -244,8 +257,8 @@ def fuel_analyst(
     Process Survey123 fuel attributes and write the selected result tables.
 
     :param in_dir: Path to the input folder containing the survey data: one folder per form (1_Plot_Attributes, ...),
-        each holding that form's tables as CSV files, an Excel workbook (.xlsx, .xlsm), or an unzipped file geodatabase
-        (.gdb), as downloaded from ArcGIS Survey123 or ArcGIS Online. The format is detected for each form.
+        each holding that form's tables in one of the eight supported formats (CSV, Excel, file geodatabase,
+        GeoPackage, SQLite, GeoJSON, Parquet, or Feather; see the README). The format is detected for each form.
     :param out_dir: Path to the output folder where results will be saved.
     :param surface_fire_intensity_model: Equation that converts the flame length estimated from bark char height into
         surface fireline intensity: 'Thomas' (default) or 'Byram'. Byram's equation grows faster with flame length than

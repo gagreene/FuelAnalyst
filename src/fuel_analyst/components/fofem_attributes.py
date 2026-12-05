@@ -184,7 +184,7 @@ def gen_fofem_consumption_df(
         np.where(df['SPECIES_CD_1'].isin(['P', 'PJ', 'PL', 'PLC', 'PLI', 'PR']), 'RedJacPin',
         np.where(df['SPECIES_CD_1'].isin(['PW', 'PE', 'H', 'HW', 'HX', 'HXM']), 'WhiPinHem',
         np.where(df['dom_substrate'].isin(['SL', 'ST']), df['fofem_shrub_group'],
-        np.where(df['dom_substrate'].isin(['HF', 'HG']), 'GrassGroup', '""')))))
+        np.where(df['dom_substrate'].isin(['HF', 'HG', 'HE']), 'GrassGroup', '""')))))
     )
 
     # Assign FuelCategory based on treatment type

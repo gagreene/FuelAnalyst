@@ -419,6 +419,12 @@ def _calc_stand_attributes(
         """
         priority_order = {val: i for i, val in enumerate(_summary_list)}
 
+        if _summary_permutation not in ('all', 'exact', 'combined'):
+            message = (
+                f"summary_permutation must be 'all', 'exact', or 'combined'; got {_summary_permutation!r}."
+            )
+            logger.error(message, extra={'issue_code': 'invalid_summary_permutation'})
+            raise ValueError(message)
         if _summary_permutation == 'exact':
             # Only return the exact order as a single permutation
             return _summary_list
@@ -543,8 +549,11 @@ def _calc_stand_attributes(
             denom = denom.where(denom > 0)
         elif _att == 'cbd':
             field_name = f'tree_{attribute_weighting_dict["crwn_dpth"]}_ha'
-            denom = (_tree_df.groupby('ParentGlobalID')['tree_crwn_dpth_wtd'].sum() /
-                     _tree_df.groupby('ParentGlobalID')[field_name].sum())
+            # The BA-weighted mean crown depth uses only the trees that have a crown depth, like the other means
+            depth_trees = _tree_df[_tree_df['tree_crwn_dpth'].notna()]
+            denom = (depth_trees.groupby('ParentGlobalID')['tree_crwn_dpth_wtd'].sum() /
+                     depth_trees.groupby('ParentGlobalID')[field_name].sum())
+            denom = denom.where(denom > 0)
         else:
             denom = 1
         return _value / denom
@@ -2048,17 +2057,16 @@ def _log_char_on_unburned_plots(df: pd.DataFrame, tree_df: pd.DataFrame, burned_
 
 def _log_decayed_tree_height_issues(df: pd.DataFrame, tree_df: pd.DataFrame) -> None:
     """
-    Report highly decayed trees that have no measured height or no DBH.
+    Report highly decayed trees that have no measured height.
 
     A highly decayed tree (decay class at or above the dead threshold) takes its biomass height from the Temesgen
-    model, which needs only its DBH, so a missing measured height is modelled and reported as a warning. A tree with
-    no DBH contributes no biomass, which is reported as an error: when it also has no height, the height cannot be
-    modelled either. Each plot is logged once per issue, with the tree_id of every affected tree. Only trees with a
-    density above zero are reported, because the others contribute nothing in any case.
+    model, which needs only its DBH, so a missing measured height is modelled and reported as a warning. Each plot is
+    logged once, with the tree_id of every affected tree. Only trees with a density above zero are reported. A tree
+    with no DBH has a density of 0 and is already reported as missing_tree_dbh by _log_tree_density_issues().
 
     :param df: Plot-level DataFrame with 'GlobalID' and 'unique_id'.
     :param tree_df: Tree records with 'ParentGlobalID', decay classes, 'tree_dens_ha', 'tree_dbh', and 'tree_ht'.
-    :return: None. Logs warnings and errors through error_handling.
+    :return: None. Logs warnings through error_handling.
     """
     decayed = (
         (tree_df['tree_dens_ha'] > 0) &
@@ -2066,15 +2074,11 @@ def _log_decayed_tree_height_issues(df: pd.DataFrame, tree_df: pd.DataFrame) -> 
          (tree_df['tree_dcy_class_brdlf'] >= _DEAD_DECAY_THRESHOLD_BROADLEAF))
     )
     no_height = tree_df['tree_ht'].isna()
-    no_dbh = ~(tree_df['tree_dbh'] > 0)
+    has_dbh = tree_df['tree_dbh'] > 0
     unique_ids = _resolve_parent_unique_ids(df, tree_df['ParentGlobalID'])
     issues = (
-        (decayed & no_height & ~no_dbh, logger.warning, 'decayed_tree_height_modeled',
+        (decayed & no_height & has_dbh, logger.warning, 'decayed_tree_height_modeled',
          'no measured height, so the height was modelled from the DBH'),
-        (decayed & no_height & no_dbh, logger.error, 'decayed_tree_not_modellable',
-         'neither a height nor a DBH, so the height cannot be modelled and no biomass is calculated'),
-        (decayed & ~no_height & no_dbh, logger.error, 'decayed_tree_dbh_missing',
-         'no DBH, so no biomass is calculated'),
     )
     for mask, log, code, text in issues:
         for unique_id, trees in tree_df[mask].groupby(unique_ids[mask], dropna=False, sort=False):
