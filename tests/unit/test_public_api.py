@@ -3,10 +3,9 @@ from fuel_analyst import components
 
 
 def test_package_lazy_api_exposes_documented_entry_points():
-    # Call __getattr__ directly because importing the same-named submodule can
-    # legitimately populate package.fuel_analyst with the module object.
-    assert callable(fuel_analyst.__getattr__('fuel_analyst'))
-    assert callable(fuel_analyst.__getattr__('process_fbp_fuel_type'))
+    # Other tests import fuel_analyst.pipeline and the deprecated module paths first; the names still give functions
+    for name in ('fuel_analyst', 'run_conpyro', 'process_fbp_fuel_type', 'extract_weather_data', 'merge_weather_data'):
+        assert callable(getattr(fuel_analyst, name)), name
     assert 'fuel_analyst' in dir(fuel_analyst)
 
 

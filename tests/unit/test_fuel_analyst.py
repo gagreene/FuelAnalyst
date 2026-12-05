@@ -4,8 +4,8 @@ import logging
 import pandas as pd
 import pytest
 
-from fuel_analyst import fuel_analyst as fuel_analyst_module
-from fuel_analyst.fuel_analyst import _find_id_mismatches, default_fofem_consume_dict, fuel_analyst
+from fuel_analyst import pipeline as fuel_analyst_module
+from fuel_analyst.pipeline import _find_id_mismatches, default_fofem_consume_dict, fuel_analyst
 
 
 def _write_minimal_plot_attributes(in_dir):

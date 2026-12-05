@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 
 from fuel_analyst.components import helper, table_reader, trees
-from fuel_analyst.fuel_analyst import (
+from fuel_analyst.pipeline import (
     default_conpyro_dict, default_fofem_consume_dict, default_stand_summary_dict,
     default_tree_sampling_dict, default_woody_debris_dict, fuel_analyst,
 )

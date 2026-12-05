@@ -56,7 +56,7 @@ The base installation is enough to process Survey123 data and generate ConPyro a
 ## 5. Run the included example
 
 ```shell
-python -m fuel_analyst.fuel_analyst
+python -m fuel_analyst.pipeline
 ```
 
 The command reads:
@@ -124,7 +124,7 @@ The tables can also be Excel workbooks, file geodatabases, GeoPackages, SQLite f
 Create a file named `run_fuel_analyst.py` outside your input and output folders:
 
 ```python
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir=r"C:\path\to\Survey123_Data",
@@ -148,7 +148,7 @@ For macOS/Linux paths, use forms such as `/home/name/data/Survey123_Data` withou
 Model-preparation files are optional:
 
 ```python
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
@@ -214,7 +214,7 @@ You can call the environment's Python directly without activating it:
 
 ```powershell
 .venv\Scripts\python.exe -m pip install -e .
-.venv\Scripts\python.exe -m fuel_analyst.fuel_analyst
+.venv\Scripts\python.exe -m fuel_analyst.pipeline
 ```
 
 ### A Survey123 folder or table is missing

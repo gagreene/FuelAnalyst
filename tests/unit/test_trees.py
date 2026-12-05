@@ -35,7 +35,7 @@ from fuel_analyst.components.trees import (
     _round_plot_data,
     _round_tree_data,
 )
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 
 def test_calc_plot_multipliers_classifies_invalid_source_values():

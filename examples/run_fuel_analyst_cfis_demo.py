@@ -99,9 +99,9 @@ def main() -> None:
         FBP fuel typing outputs under :data:`FBP_FUEL_TYPING_DIR`, and ConPyro/FOFEM
         outputs under :data:`CONPYRO_DIR`.
     """
-    from fuel_analyst.fuel_analyst import fuel_analyst
+    from fuel_analyst.pipeline import fuel_analyst
     from fuel_analyst.tools.fbp_fuel_type import process_fbp_fuel_type
-    from fuel_analyst.run_conpyro import run_conpyro, default_fire_modelling_dict
+    from fuel_analyst.fire_models import run_conpyro, default_fire_modelling_dict
     from fuel_analyst.components import fofem_units
 
     print('=== Step 1: fuel_analyst() ===')

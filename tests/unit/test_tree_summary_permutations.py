@@ -4,7 +4,7 @@ import pandas as pd
 import pytest
 
 from fuel_analyst.components.trees import _calc_stand_attributes
-from fuel_analyst.fuel_analyst import fuel_analyst
+from fuel_analyst.pipeline import fuel_analyst
 
 
 def _calculate_summaries(summary: list[str], mode: str) -> tuple[pd.DataFrame, list[str]]:

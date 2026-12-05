@@ -13,7 +13,7 @@ from fuel_analyst.components.trees import (
     _get_burned_plot_ids,
     _log_char_on_unburned_plots,
 )
-from fuel_analyst.fuel_analyst import default_stand_summary_dict
+from fuel_analyst.pipeline import default_stand_summary_dict
 
 
 def _plots(treatment_types: list) -> pd.DataFrame:

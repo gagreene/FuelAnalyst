@@ -5,7 +5,7 @@ import pandas as pd
 import pytest
 
 from fuel_analyst.components.trees import _calc_stand_attributes
-from fuel_analyst.fuel_analyst import default_conpyro_dict
+from fuel_analyst.pipeline import default_conpyro_dict
 
 
 def _default_entry(name: str) -> dict:

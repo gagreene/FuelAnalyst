@@ -119,7 +119,7 @@ def test_tree_processor_preserves_absence_with_invalid_protocol_and_masks_unknow
 ):
     from copy import deepcopy
     from pathlib import Path
-    from fuel_analyst.fuel_analyst import default_stand_summary_dict
+    from fuel_analyst.pipeline import default_stand_summary_dict
     schema = Path(__file__).resolve().parents[2] / 'examples/data/Survey123_Data/3_Trees'
     parents = pd.concat([pd.read_csv(schema / 'survey_0.csv').iloc[[0]]] * 4, ignore_index=True)
     parents['GlobalID'] = ['live', 'absent', 'unknown', 'retained']
@@ -165,7 +165,7 @@ def test_tree_processor_preserves_absence_with_invalid_protocol_and_masks_unknow
 
 
 def test_unknown_plot_stand_fields_are_missing_and_logged_once(caplog):
-    module = importlib.import_module('fuel_analyst.fuel_analyst')
+    module = importlib.import_module('fuel_analyst.pipeline')
     frame = pd.DataFrame({'unique_id': ['live', 'absent', 'unknown'], 'form_select': ['trees'] * 3,
                           '_tree_parent_present': [True] * 3, 'conpyro_live_trees_present': [True, False, None],
                           '_trees_confirmed_absent': [False, True, False],
@@ -180,7 +180,7 @@ def test_unknown_plot_stand_fields_are_missing_and_logged_once(caplog):
 
 @pytest.mark.parametrize('scenario', ['missing_folder', 'empty_parents', 'missing_parent_table', 'unmatched_parent'])
 def test_workflow_drops_unknown_trees_once_and_writes_empty_models(tmp_path, scenario):
-    module = importlib.import_module('fuel_analyst.fuel_analyst')
+    module = importlib.import_module('fuel_analyst.pipeline')
     source = tmp_path / 'in'
     plot = source / '1_Plot_Attributes'
     plot.mkdir(parents=True)
