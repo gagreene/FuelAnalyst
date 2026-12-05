@@ -236,7 +236,8 @@ current PR head.
 - A numerical change after an upgrade is scientific behavior, not a tooling update. Review it as
   such before merging.
 - The locked environment supports Windows and Linux (x86_64) on Python 3.11 through 3.14, and
-  **macOS 15 or newer on Apple Silicon**. Intel macOS is not supported. These limits apply to the
+  **macOS 15 or newer**. The lock has macOS wheels for Apple Silicon and Intel, but the `Tests`
+  matrix (`macos-latest`) runs on Apple Silicon only, so Intel Macs are untested. These limits apply to the
   lock only; installing the package with pip is not affected.
 - The minimum-dependency floor job is separate from the lock. It installs with
   `uv pip install --resolution lowest-direct`, which resolves every direct dependency to the lowest

@@ -277,8 +277,9 @@ uv run --no-sync pytest -vv
 - Use `uv run --no-sync` after the sync, so uv does not re-sync without your extras.
 - `uv.lock` is generated. Change dependencies in `pyproject.toml`, then run `uv lock` (see
   [Dependency changes and `uv.lock`](docs/CONTRIBUTION_PROCEDURES.md#dependency-changes-and-uvlock)).
-- The locked environment needs **macOS 15 or newer on Apple Silicon** (the locked `rasterio` for
-  Python 3.12 and newer ships only macOS 15 wheels). Intel macOS is not supported. Windows and
+- The locked environment needs **macOS 15 or newer** (the locked `rasterio` for Python 3.12 and
+  newer ships only macOS 15 wheels). The lock has wheels for both Apple Silicon and Intel Macs, but
+  the test matrix runs on Apple Silicon only, so Intel Macs are untested. Windows and
   Linux (x86_64) are covered for Python 3.11 through 3.14. Installing FuelAnalyst with pip is not
   affected by these limits.
 
@@ -865,7 +866,7 @@ Treat configuration schema as part of the scientific model. Change one setting a
 
 #### Tree presence
 
-Set the Trees parent flags `tree_large_present`, `tree_small_present` and `sapling_present` to `N` for confirmed absence. FuelAnalyst skips records for those classes and reports any conflict. All three `N` flags produce zero density, basal-area and biomass sums; height/CBH summaries remain missing. Blank or missing flags preserve legacy handling. See [Tree presence flags](docs/TECHNICAL_REFERENCE.md#tree-presence-flags) for missing-repeat and mixed-protocol behavior.
+Set the Trees parent flags `tree_large_present`, `tree_small_present` and `sapling_present` to `N` for confirmed absence. FuelAnalyst skips records for those classes and reports any conflict. All three `N` flags produce zero density, basal-area and biomass sums; height/CBH summaries remain missing. Blank or missing flags preserve legacy handling. See [Tree presence flags](docs/TECHNICAL_REFERENCE.md#227-tree-presence-flags) for missing-repeat and mixed-protocol behavior.
 
 #### Tree sampling thresholds
 

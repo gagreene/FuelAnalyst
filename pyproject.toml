@@ -100,6 +100,8 @@ fuel_analyst = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+# pytest defaults plus "results": tests/results holds local runtime output, never tests
+norecursedirs = ["*.egg", ".*", "_darcs", "build", "CVS", "dist", "node_modules", "venv", "{arch}", "results"]
 markers = [
     "integration: tests interactions between FuelAnalyst components",
     "regression: preserves behavior for confirmed defects",

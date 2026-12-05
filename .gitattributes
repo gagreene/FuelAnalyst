@@ -9,3 +9,10 @@ uv.lock text eol=lf
 
 # The local git hooks run under sh on any platform, so they must stay LF.
 scripts/git-hooks/* text eol=lf
+
+# The FOFEM 6.9.4 bundle text files are kept byte-for-byte as extracted from the upstream ZIP (CRLF),
+# so their SHA-256 hashes match PROVENANCE.md in every checkout and in wheels built on any platform.
+src/fuel_analyst/supporting_data/fofem_694/README.txt -text
+src/fuel_analyst/supporting_data/fofem_694/doc/LICENSE -text
+src/fuel_analyst/supporting_data/fofem_694/fof_spp.csv -text
+src/fuel_analyst/supporting_data/fofem_694/Emission_Factors.csv -text

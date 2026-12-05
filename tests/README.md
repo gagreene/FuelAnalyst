@@ -9,8 +9,10 @@ tests/
 ├── regression/    Tests that preserve behavior for previously fixed defects
 ├── manual/        Smoke-test scripts for the FOFEM 6.9.4 runtime (run by hand, not by pytest)
 ├── test_data/     Small, version-controlled inputs and golden outputs
-├── results/       Generated test output (ignored by Git)
-└── utils/         Shared assertions and test helpers
+├── results/       Local runtime output (ignored by Git and skipped by pytest)
+├── conftest.py    Shared fixtures for every tier
+├── fuel_calculation_fixtures.py   Input builders for fuel calculation tests
+└── real_conpyro_fixtures.py       Loads run_conpyro with the real ConPyro and flame-components
 ```
 
 Install FuelAnalyst with its test dependencies:
@@ -22,7 +24,7 @@ python -m pip install -e ".[test,photoload]"
 Run the complete suite:
 
 ```shell
-python -m pytest tests --ignore=tests/results -vv
+python -m pytest -vv
 ```
 
 The GitHub `Tests` workflow runs the suite on Python 3.11 to 3.14 on Windows, macOS, and Linux, plus
@@ -45,5 +47,5 @@ markers are applied to only some tests, so `-m integration` and
 `-m regression` do not select whole tiers.
 
 Tests should use pytest's `tmp_path` fixture for disposable output. Only stable,
-reviewable fixtures and golden outputs belong in `test_data`; runtime artifacts
-belong in `results`.
+reviewable fixtures and golden outputs belong in `test_data`. The `results` folder is
+for local runtime artifacts; pytest does not collect it (`norecursedirs` in `pyproject.toml`).
