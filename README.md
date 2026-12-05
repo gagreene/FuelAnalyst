@@ -27,11 +27,16 @@ Input data are tables in a documented layout, stored as CSV, Excel, GeoPackage, 
   - [Input data](#input-data)
   - [Run the included example](#run-the-included-example)
   - [Example results](#example-results)
+  - [Run the tutorial](#run-the-tutorial)
   - [Outputs](#outputs)
-  - [Units and column-name abbreviations](#units-and-column-name-abbreviations)
+  - [Units](#units)
+    - [Units and column-name abbreviations](#units-and-column-name-abbreviations)
   - [Public API](#public-api)
   - [Configuration](#configuration)
+    - [Tree presence](#tree-presence)
+    - [Tree sampling thresholds](#tree-sampling-thresholds)
   - [Woody debris, ConPyro, and FOFEM consumption settings](#woody-debris-conpyro-and-fofem-consumption-settings)
+  - [Valid `att_source` values](#valid-att_source-values)
   - [Stand summary permutations](#stand-summary-permutations)
   - [Important behavior and limitations](#important-behavior-and-limitations)
 - [How to maintain/contribute to FuelAnalyst](#how-to-maintaincontribute-to-fuelanalyst)
@@ -156,7 +161,10 @@ FuelAnalyst/
 |-- docs/                    Technical reference, codebase reference, contribution procedures, release notes, and Survey123 forms
 |-- examples/
 |   |-- data/                Checked-in Survey123 example inputs
-|   `-- results/             Generated example outputs, ignored by Git
+|   |-- tutorial/            Jupyter tutorial and editor setup guide
+|   |-- weather_pipeline/    Weather extraction and merge regeneration script
+|   |-- run_fuel_analyst_conpyro_demo.py, run_fuel_analyst_cfis_demo.py   Standalone demos
+|   `-- results/             Generated example outputs (CSV files are ignored by Git)
 |-- models/photoload/        Reproducible PhotoLoad model-development workflow
 |-- src/fuel_analyst/
 |   |-- components/          FuelAnalyst processing components
@@ -190,6 +198,9 @@ FuelAnalyst/
 |-- pyproject.toml           Package metadata and dependencies
 |-- QUICK_START.md           Short installation and first-run guide
 |-- LICENSE.txt              Apache License 2.0
+|-- NOTICE.txt, licenses/    Third-party notices (ConPyro MIT, BCWFT2018)
+|-- CITATION.cff             Citation metadata
+|-- uv.lock                  Generated contributor lock file
 `-- README.md                Project documentation
 ```
 
@@ -401,7 +412,7 @@ Survey123_Data/
 #### Supported file formats
 
 Each form folder can hold its tables in any of the formats below. FuelAnalyst detects the format of each form, so no setting is
-needed. The first three are the downloads ArcGIS Survey123 and ArcGIS Online offer (CSV, Excel, and file geodatabase); the others suit
+needed. Three of them (CSV, Excel, and file geodatabase) are the downloads ArcGIS Survey123 and ArcGIS Online offer; the others suit
 data that were cleaned in QGIS, ArcGIS Pro, Python, or R.
 
 | Format | What the form folder holds | Table names |
@@ -445,7 +456,7 @@ Rules that apply to every format:
 - **Outputs and their file names are the same for every input format** (the result tables are always written as CSV), so existing
   workflows do not change.
 - **Packages:** `openpyxl` (Excel) and `pyogrio` (GeoPackage and geodatabase) install with FuelAnalyst; SQLite uses Python's built-in
-  `sqlite3`. Parquet and Feather need `pyarrow`, an optional extra: `python -m pip install "fuel-analyst[parquet]"` (or
+  `sqlite3`. Parquet and Feather need `pyarrow`, an optional extra: `python -m pip install -e ".[parquet]"` from the repository root (or
   `pip install pyarrow`). Without it, reading a Parquet or Feather table says how to install it.
 
 To see each layout, run `python examples/generate_multiformat_example_datasets.py`. It writes the example dataset in every format
@@ -498,12 +509,12 @@ python -m fuel_analyst.fuel_analyst
 
 The module's example routine reads `examples/data/Survey123_Data` and writes processed files beneath `examples/results/fuel_analyst`.
 
-The same operation can be called explicitly:
+A similar call, which also writes the FOFEM GUI tree-mortality file, is:
 
 ```python
 from pathlib import Path
 
-from fuel_analyst import fuel_analyst
+from fuel_analyst.fuel_analyst import fuel_analyst
 
 root = Path.cwd()
 
@@ -559,7 +570,7 @@ The output directory mirrors processed form folders and may contain these top-le
 | --- | --- | --- |
 | `master_fuel_df.csv` | Every completed run | One plot-level table containing selected FuelAnalyst outputs |
 | `fuelanalyst_errors.csv` | Every completed run | Collected data-quality issues by plot and reporting source |
-| `master_tree_df.csv` | Tree data are processed | Detailed tree and sapling calculations (all trees, live and dead; live-stand fields are 0 for dead trees) |
+| `master_tree_df.csv` | Tree data are processed | Per-tree attributes for FOFEM mortality: species, status, decay class, crown class, density, DBH, basal area, height, crown depth, and bark thickness (all trees and saplings, live and dead; live fields are 0 for dead trees). The full processed tree table is `3_Trees/tree_plot_2.csv` in the output folder |
 | `conpyro_df.csv` | `gen_conpyro_df=True` | Prepared ConPyro input attributes |
 | `fbp_prep_df.csv` | `gen_conpyro_df=True` | Additional attributes required by BC FBP fuel typing |
 | `fofem_gui_app_tree_mortality_df.csv` | `gen_fofem_gui_app_tree_df=True` and processed tree data | Tree-mortality input formatted for the standalone FOFEM GUI application |
@@ -607,12 +618,12 @@ FuelAnalyst calculations are primarily metric. Examples include centimetres for 
 written in the FOFEM GUI application's own required Imperial units, since that legacy `.TRE`
 import format has no metric mode; its column names are FOFEM's own field names, not FuelAnalyst's
 naming convention. The FOFEM consumption table (`fofem_consume_si_df.csv` or
-`fofem_consume_imperial_df.csv`) and the final FOFEM mortality and emissions result tables written
-by `run_conpyro()` default to SI but can be configured to Imperial; see
+`fofem_consume_imperial_df.csv`) and the FOFEM emissions result columns written
+by `run_conpyro()` default to SI but can be configured to Imperial (FOFEM mortality results are always SI); see
 [Configuration](#configuration) for the `fofem_processing_units`/`emissions_units` settings that
 control this. The FOFEM consumption table's own column names and order are fixed regardless of
-units - only its values and filename change; the final result tables carry an explicit unit
-suffix on every physical column instead. Do not assume every generated CSV uses the same units;
+units - only its values and filename change; the FOFEM result columns carry an explicit unit
+suffix instead, while ConPyro outputs keep ConPyro's own names (for example `hfi`, in kW/m). Do not assume every generated CSV uses the same units;
 consult the result-field reference and the tables below before downstream analysis.
 
 ##### Units and column-name abbreviations
@@ -622,8 +633,10 @@ Physical result columns separate the variable name from its unit with an undersc
 dates, categorical labels, equation codes, and boolean/binary flags never carry a unit suffix.
 `_pct` denotes a 0-100 scale value; `_prop` denotes a 0-1 scale value.
 
-The tables below list every unit abbreviation FuelAnalyst's first-party code actually emits or
-accepts in a column name; abbreviations not listed are not currently used.
+The tables below list the unit abbreviations used in result column names. Two input-preparation
+tables keep short names without unit suffixes, because their consumers fix them: `conpyro_df.csv`
+(ConPyro inputs) and `master_tree_df.csv` (FOFEM mortality inputs; `_ha` marks per-hectare values).
+Weather percentile-rank columns from `extract_weather_data()` end in `_prcnt` (0-100).
 
 ###### SI units
 
@@ -639,6 +652,8 @@ accepts in a column name; abbreviations not listed are not currently used.
 | `gpm2` | grams per square metre | FOFEM SI smoke-emission mass | `PM25F_gpm2` |
 | `mps` | metres per second | Speed | `instand_ws_mps` |
 | `kWpm` | kilowatts per metre | Fireline intensity | `stand_fire_intensity_kWpm_mean` |
+| `kWpm2` | kilowatts per square metre | Burnup ignition intensity | `burnup_ign_intensity_kWpm2` |
+| `deg` | degrees | Angle | `flame_tilt_deg` |
 | `degC` | degrees Celsius | Temperature (FOFEM soil-heating results; always Celsius, not converted by `emissions_units`) | `Lay0_degC` |
 | `sec` | seconds | Duration | `flame_res_time_sec` |
 | `min` | minutes | Duration | `flame_res_time_min` |
@@ -664,7 +679,7 @@ accepted anywhere in first-party FuelAnalyst code.
 
 ### Public API
 
-FuelAnalyst exposes five lazily imported functions from the package root:
+FuelAnalyst exposes five public functions. `process_fbp_fuel_type`, `extract_weather_data`, and `merge_weather_data` can be imported from the package root. Import `fuel_analyst` and `run_conpyro` from their modules (`from fuel_analyst.fuel_analyst import fuel_analyst`, `from fuel_analyst.run_conpyro import run_conpyro`), because each shares its name with its module, and `from fuel_analyst import fuel_analyst` returns the module.
 
 | Function | Purpose |
 | --- | --- |
@@ -680,7 +695,7 @@ For the responsibilities and relationships of the underlying modules, see
 #### Core Survey123 processing
 
 ```python
-from fuel_analyst import fuel_analyst
+from fuel_analyst.fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
@@ -746,7 +761,7 @@ Set `wx_merge_col_name=None` to create a Cartesian product in which every weathe
 #### Run ConPyro and FOFEM
 
 ```python
-from fuel_analyst import run_conpyro
+from fuel_analyst.run_conpyro import run_conpyro
 
 run_conpyro(
     out_dir="results/conpyro",
@@ -884,8 +899,8 @@ Malformed dictionaries stop the run and write an error report. A missing column 
 
 #### Woody debris, ConPyro, and FOFEM consumption settings
 
-Besides the stand summary dictionary, three dictionaries have fixed top-level keys: `fuel_analyst()` needs every key,
-so change a deep copy of the default instead of passing a partial dictionary. The tables list each key and its default.
+Besides the stand summary dictionary, three dictionaries have fixed top-level keys: `fuel_analyst()` needs every key
+(except `sros_model` and `fofem_processing_units`, which fall back to their defaults), so change a deep copy of the default instead of passing a partial dictionary. The tables list each key and its default.
 Every setting, option, and effect is in the [technical reference](docs/TECHNICAL_REFERENCE.md#2-configuration-dictionaries).
 
 **Woody debris** (`woody_debris_params`, [Section 2.3](docs/TECHNICAL_REFERENCE.md#23-woody-debris-dictionary))
@@ -901,7 +916,7 @@ Every setting, option, and effect is in the [technical reference](docs/TECHNICAL
 | Key | Default | Controls |
 | --- | --- | --- |
 | `stand_attributes` | 11 entries with fixed ConPyro column names (canopy fuel load, bulk density, dead branch fuel load, heights, canopy base height, and fuel strata gap, by overstory and midstory) | The source attribute, summary, and metric of each ConPyro stand column. The height, canopy base height, and fuel strata gap entries accept one metric (`min`, `max`, or `mean`, default `mean`). `conpyro_fsg` reads `cbh` of live conifers unless `att_source` is `fsg` |
-| `vegetative_fuel_loads` | `herbaceous`: grass and herb/forb, `grass`: grass, `shrub`: shrubs | Which plant fuel fields are summed into each load. An empty list sets the load to 0. Only the herbaceous load is passed to ConPyro |
+| `vegetative_fuel_loads` | `herbaceous`: grass and herb/forb, `grass`: grass, `shrub`: shrubs | Which plant fuel fields are summed into each load. An empty list sets the load to 0. The herbaceous load, plus the shrub load on shrub-substrate plots, is passed to ConPyro as its grass fuel load; the grass load is written to `conpyro_df.csv` only |
 | `sros_model` | `forest: 13`, `grass_herbs: 31`, `shrubs: 31` | Surface model by observed live-tree presence and dominant substrate; shrubs use the O1b proxy. Flammable treeless BY uses fixed model 1 outside this mapping |
 | `canopy_cover_attribute` | `"cc"` | Canopy cover estimate passed to ConPyro: `"cc"` (total), `"cc_cnfr"` (conifer), or `"cc_brdlf"` (broadleaf); it also sets the stand density class |
 | `woody_debris_classes` | One `conpyro` protocol with a single `lt7cm` output | Woody fuel load of pieces up to 7 cm. Fixed: the ConPyro input reads `woody_kgpm2_conpyro_lt7cm_7` |
@@ -910,7 +925,7 @@ Every setting, option, and effect is in the [technical reference](docs/TECHNICAL
 
 | Key | Default | Controls |
 | --- | --- | --- |
-| `canopy_fuels` | Foliage and branches (fixed) | Crown foliage and branch loads from the CNBE biomass of conifers and dead broadleaves |
+| `canopy_fuels` | Foliage and branches (fixed) | Crown foliage load from live conifers and branch load from all conifers and dead broadleaves (CNBE biomass) |
 | `woody_debris_classes` | US protocol `fofem`, sound and rotten fractions (fixed) | Woody fuel fields `wfl1Hour` to `wfl20plusR`. Do not change the names: the consumption file reads them |
 | `region` | `"InteriorWest"` | FOFEM region, written to the file unchanged (`"InteriorWest"`, `"PacificWest"`, `"NorthEast"`, or `"SouthEast"`) |
 | `season` | `"Summer"` | FOFEM season, written unchanged (`"Spring"`, `"Summer"`, `"Fall"`, or `"Winter"`) |
@@ -959,11 +974,11 @@ described next.
 #### Stand summary permutations
 
 In the `default_stand_summary_dict`, the `summary` list chooses tree groups. `summary_permutation` controls which
-groups become separate output summaries. A joined name such as `live_conifer`
+groups become separate output summaries (`'all'`, `'exact'`, or `'combined'`; any other value stops the run with a configuration error). A joined name such as `live_conifer`
 means **live AND conifer**. In `'combined'` mode, both statuses together mean
 any status, and both tree types together mean any type. These settings are used by
 [`_calc_stand_attributes()`](src/fuel_analyst/components/trees.py) and the
-default dictionaries in [`fuel_analyst.py`](src/fuel_analyst/fuel_analyst.py).
+default dictionaries in [`components/_default_configs.py`](src/fuel_analyst/components/_default_configs.py).
 
 As an example of how the permutation types work, consider a plot with four trees:
 
@@ -1108,7 +1123,7 @@ Before submitting a change:
 5. Keep generated analysis files out of the commit.
 6. Describe scientific assumptions, unit changes, schema changes, and regression risks in the pull request.
 
-Generated results are intentionally ignored by Git. Put stable test fixtures
+Generated CSV results are ignored by Git. Put stable test fixtures
 under `tests/test_data`.
 
 Avoid writing tests that merely retest ConPyro, pyFOFEM, flame-components, pandas, GeoPandas, or other dependencies. Fake optional dependencies when the goal is to verify FuelAnalyst wrapper behavior.

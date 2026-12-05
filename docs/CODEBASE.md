@@ -27,7 +27,11 @@ The core pipeline calculates:
 FuelAnalyst/
 |-- .github/workflows/            tests.yml (release-tag and manual tests) and no-ai-attribution.yml (PR check)
 |-- pyproject.toml                 Package metadata, dependencies, and pytest config
+|-- uv.lock                        Generated contributor lock file
 |-- LICENSE.txt                    Apache License 2.0
+|-- NOTICE.txt, licenses/          Third-party notices (ConPyro MIT, BCWFT2018)
+|-- CITATION.cff                   Citation metadata
+|-- scripts/                       Maintenance scripts (vendor refresh, FOFEM runtime refresh, wheel check, attribution hook)
 |-- packages/fofem694-runtime/    Optional Windows FOFEM 6.9.4 runtime wheel
 |-- src/fuel_analyst/
 |   |-- __init__.py                Lazily loaded public API
@@ -61,9 +65,11 @@ FuelAnalyst/
 |-- models/photoload/              Reproducible PhotoLoad model-development workflow
 |-- examples/
 |   |-- data/                     Checked-in example inputs
+|   |-- run_fuel_analyst_conpyro_demo.py, run_fuel_analyst_cfis_demo.py   Standalone demos
+|   |-- weather_pipeline/         Weather extraction and merge regeneration script
 |   |-- generate_multiformat_example_datasets.py   Writes the example data in every input format
 |   |-- tutorial/                 Notebook and editor setup guide
-|   `-- results/                  Ignored generated outputs
+|   `-- results/                  Generated outputs (not tracked)
 |-- tests/                         Unit, integration, regression, and test data
 `-- docs/                          Technical reference, architecture, contribution procedures, release notes, and Survey123 forms
 ```
@@ -395,7 +401,7 @@ flowchart TD
     end
 
     HUB --> PD["Merged<br/>plot table"]
-    HUB --> FORMCSV["Per-form survey_0.csv"]
+    HUB --> FORMCSV["Per-form processed tables<br/>(survey_0.csv and repeat tables)"]
     HUB --> ER["fuelanalyst_errors.csv"]
     HUB --> MT["master_tree_df.csv<br/>(from Trees)"]
     PD --> MF["master_fuel_df.csv"]
@@ -582,8 +588,9 @@ are requested, before `run_conpyro()`.
 
 The GUI mortality hand-off is generated only when `gen_fofem_gui_app_tree_df=True` and a processed `master_tree_df`
 exists. There is no global missing-Trees exception. Whenever GUI mortality is requested,
-`fuel_analyst._log_missing_tree_mortality_inputs()` warns per selected plot for missing, empty, or unmatched
-Trees parents (`fofem_gui_missing_tree_parent`). Combined requests retain this GUI-specific warning alongside
+`fuel_analyst._log_missing_tree_parents()` warns per selected plot for missing, empty, or unmatched
+Trees parents (`fofem_gui_missing_tree_parent` when GUI mortality is requested; `id_missing_from_form` for
+inventory-only runs). Combined requests retain this GUI-specific warning alongside
 the shared Trees eligibility error. Without a processed `master_tree_df`, they produce no GUI mortality file.
 
 `keep_columns` remains additive: skipped or unselected components do not add
@@ -637,7 +644,7 @@ interchangeable:
   a dead tree with no crown base height) does not dilute the mean, and a plot
   where no tree has a value gets a missing mean instead of 0.
 - Flame length and fire intensity are calculated only for burned plots
-  (`treatment_type` of `burned`, ignoring case and spaces; see
+  (`treatment_type` of `burned`, ignoring case and surrounding spaces; see
   `_get_burned_plot_ids`). Trees of other plots are left missing, so unburned
   plots have missing stand values. A valid tree (one with a basal area) of a
   burned plot with no bark char height is recorded as 0, and records without a
@@ -701,8 +708,9 @@ With all three flags `N`, density, basal-area and biomass/canopy-load sums are z
 `summary_permutation` supports `all`, `exact`, and `combined`. The `combined`
 mode removes `total`, treats `live` plus `dead` as any status and `conifer` plus
 `broadleaf` as any type, then combines remaining filters with AND. A
-`total`-only combined request is rejected and reported as a Trees configuration
-error before form processing. The [README configuration guide](../README.md#configuration)
+`total`-only combined request (`combined_summary_total_only`) and any other
+`summary_permutation` value (`invalid_summary_permutation`) are rejected and reported
+as Trees configuration errors before form processing. The [README configuration guide](../README.md#configuration)
 shows the output groups for all nonempty status/type subsets.
 
 `fuel_analyst()` merges ConPyro and FOFEM stand entries before applying
@@ -869,7 +877,10 @@ consumption input paths plus the `fofem` optional dependency.
 demo input (2005-2024 NRCAN weather for the 20 example plots), tracked via Git
 LFS. `examples/run_fuel_analyst_conpyro_demo.py` is the primary standalone
 demo — `fuel_analyst()` then `run_conpyro()` (default `cfo_model`) against
-committed data alone, no NRCAN archive access needed.
+committed data alone, no NRCAN archive access needed. It first replaces the
+committed weather file's plot and fuel columns with the fresh `conpyro_df.csv`
+(written as `examples/results/conpyro/conpyro_df_wx_current.csv`) and models that
+file, so the committed file's stale fuel attributes are never used.
 `examples/run_fuel_analyst_cfis_demo.py` is the same, but for the CFIS
 (`cfo_model=10`) crown-fire model, which additionally requires a real FBP
 fuel type (`examples/data/fbp_fuel_typing/fbp_prep_df.csv`, user-filled
@@ -893,9 +904,9 @@ default suite locally against the latest PR commit and record the result in
 the PR description, as required by the
 [contribution procedures](CONTRIBUTION_PROCEDURES.md). The GitHub `Tests`
 workflow runs on pushed `v*` release tags or deliberate manual dispatch, not
-automatically on PRs. Files under `development` record design and implementation
-work. Their code snippets and planned filenames may describe an earlier state;
-this file, the README, tests, and production code define current behavior.
+automatically on PRs. Local, untracked planning notes (the gitignored
+`development/` folder) may describe an earlier state; this file, the README,
+tests, and production code define current behavior.
 
 
 ### ConPyro 0.3.0 vendor update
@@ -904,7 +915,7 @@ The active vendor pin is ConPyro `v0.3.0` at `b388db795b654c7ade80cf3ed342eb6e97
 
 `_single_run_fire_behavior()` supplies the date-derived season when the FuelAnalyst season setting is `None` and a weather date is available. ConPyro 0.3 otherwise treats missing season as missing forest moisture context and uses FFMC moisture. The wrapper passes explicit seasons and CSV selections through to the engine.
 
-### ConPyro upstream refresh (2026-11-06)
+### ConPyro 0.2.0 refresh (2026-11-06, superseded by 0.3.0)
 
 The 2026-11-06 refresh pinned ConPyro 0.2.0 at `b5d98e873402b86037ef8a2229b76888fc1cfbb3`. The generated package matches upstream `src/conpyro` with tests/caches excluded. Real `run_conpyro()` regressions cover zero-CBD surface-only outputs for crown models 1 and 2; existing default-model, CFIS and other documented surface-model tests remain in use. All 19 default comparison CSVs, including 51,968 fire rows, were byte-identical to the previous pin. Optional FOFEM execution was disabled in that comparison.
 

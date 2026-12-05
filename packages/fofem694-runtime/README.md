@@ -5,8 +5,9 @@ The official USDA Forest Service FOFEM 6.9.4 batch runtime (`runfofem.exe`), pac
 backend can use it from a normal `pip install`, without a separate FOFEM installation.
 
 **Windows x64 only.** This distribution's wheel is tagged `py3-none-win_amd64` deliberately -
-installing it anywhere else will fail. On Linux and macOS, use FuelAnalyst's other emissions
-backend (`model_select='pyfofem'`, the `fuel-analyst[fofem]` extra), which works cross-platform.
+installing it anywhere else will fail. On macOS, use FuelAnalyst's other emissions backend
+(`model_select='pyfofem'`, the `fofem` extra), which works cross-platform. On Linux, use `pyfofem`
+or run `fof_gui` through Wine from the source bundle (see the root README).
 
 ## Prerequisite: Microsoft Visual C++ Redistributable
 

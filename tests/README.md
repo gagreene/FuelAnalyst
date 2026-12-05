@@ -22,13 +22,14 @@ python -m pip install -e ".[test,photoload]"
 Run the complete suite:
 
 ```shell
-python -m pytest -vv
+python -m pytest tests --ignore=tests/results -vv
 ```
 
 The GitHub `Tests` workflow runs the suite on Python 3.11 to 3.14 on Windows, macOS, and Linux, plus
 minimum-dependency, FOFEM, lock-check, and clean-wheel jobs. It runs on `v*` tags or by manual dispatch, not on
-pull requests (a PR runs only the "No AI attribution" workflow). The eight tests that run the official FOFEM
-6.9.4 executable are opt-in on Windows: set `FUEL_ANALYST_RUN_FOFEM694_TESTS=1`.
+pull requests (a PR runs only the "No AI attribution" workflow). The tests marked `windows_fofem694`, which run the
+official FOFEM 6.9.4 executable, are opt-in on Windows: set `FUEL_ANALYST_RUN_FOFEM694_TESTS=1` (the two
+cross-backend tests also need the `fofem` extra).
 
 Run one tier or omit slow tests:
 
@@ -39,8 +40,9 @@ python -m pytest tests/regression -vv
 python -m pytest -m "not slow" -vv
 ```
 
-Integration and regression tests are also registered as pytest markers, so
-they can be selected with `-m integration` or `-m regression`.
+Select a tier by its folder, as above. The `integration` and `regression`
+markers are applied to only some tests, so `-m integration` and
+`-m regression` do not select whole tiers.
 
 Tests should use pytest's `tmp_path` fixture for disposable output. Only stable,
 reviewable fixtures and golden outputs belong in `test_data`; runtime artifacts
