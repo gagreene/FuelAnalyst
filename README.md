@@ -118,7 +118,7 @@ component. The equations, parameters, and every output variable are in the
 ![FuelAnalyst workflow](docs/images/fig_workflow.png)
 
 **FuelAnalyst workflow.** Input data and processing options (left) are passed
-to the orchestrating `pipeline.py` module (center; labelled `fuel_analyst.py`, its name before 0.6.0, in the figure), which runs the selected component modules and generates core
+to the orchestrating `pipeline.py` module (center), which runs the selected component modules and generates core
 datasets and optional model-ready datasets (right) for fire behaviour and fire effects modelling. API, application
 programming interface; FBP, Canadian Forest Fire Behaviour Prediction System.
 
