@@ -48,8 +48,9 @@ rsconnect-python/
 # Output directories (contain temporary analysis results)
 output_fuel_analyst/
 Output/
-# Example datasets in every input format, written by examples/generate_multiformat_example_datasets.py
-examples/results/survey123_formats/
+# Generated example outputs (FuelAnalyst, ConPyro, tutorial, and the multi-format datasets written by
+# examples/generate_multiformat_example_datasets.py)
+examples/results/
 
 # Sensitive credentials (NEVER commit these!)
 .env

@@ -37,11 +37,10 @@ LFS; without it you get a small placeholder file and the tutorial fails.
 
 ## 3. Download the repository
 
-Choose a folder for your work, open a terminal there, and clone the repository (replace the address with the one you
-were given):
+Choose a folder for your work, open a terminal there, and clone the repository:
 
 ```
-git clone <repository-address>
+git clone https://github.com/gagreene/FuelAnalyst.git
 cd FuelAnalyst
 ```
 

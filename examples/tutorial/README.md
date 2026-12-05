@@ -21,7 +21,7 @@ environment, and configuring VS Code or PyCharm.
 ## Running it
 
 Open `FuelAnalyst_Tutorial.ipynb`, select the Python environment you installed FuelAnalyst into as the kernel, and run
-the cells in order. Results are written to `examples/results/tutorial/`, which Git ignores. The full run takes a few
+the cells in order. Results are written to `examples/results/tutorial/`, whose CSV outputs Git ignores. The full run takes a few
 minutes on a laptop.
 
 The notebook is committed with its outputs cleared. It uses only the committed example data; weather extraction from a

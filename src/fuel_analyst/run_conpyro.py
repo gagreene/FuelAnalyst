@@ -444,7 +444,7 @@ def _log_cfis_fuel_type_issues(df: pd.DataFrame, input_params: dict, plot_id_col
         logger.warning(
             'No FBP fuel type for this plot, so the CFIS model (cfo_model 10) calculated its surface fuel consumption '
             'without one, which gives the value of the other crown fire initiation models. Run '
-            'tools.process_fbp_fuel_type() on the ConPyro input first to assign fuel types.',
+            'process_fbp_fuel_type() on the ConPyro input first to assign fuel types.',
             extra={'unique_id': unique_id, 'issue_code': 'cfis_missing_fuel_type'},
         )
     for unique_id in lost_plots:

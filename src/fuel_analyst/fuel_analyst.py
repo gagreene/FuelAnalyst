@@ -202,12 +202,25 @@ def _report_tree_sampling_error(error: tree_sampling.TreeSamplingError, out_dir:
 
 
 def _validate_stand_summary_permutations(stand_summary_params: dict, out_dir: str) -> None:
-    """Report and reject combined stand summaries with no usable tree group.
+    """Report and reject unknown summary permutations and combined stand summaries with no usable tree group.
 
     :param stand_summary_params: Configured stand attributes and summary modes.
     :param out_dir: Directory for the run's error report.
     :return: None. Writes fuelanalyst_errors.csv before rejecting invalid input.
     """
+    unknown_modes = [
+        name for name, params in stand_summary_params.items()
+        if params.get('summary_permutation', 'all') not in ('all', 'exact', 'combined')
+    ]
+    if unknown_modes:
+        message = (
+            "summary_permutation must be 'all', 'exact', or 'combined' for: " + ', '.join(unknown_modes)
+        )
+        error_handling.get_logger('trees').error(
+            message, extra={'issue_code': 'invalid_summary_permutation'}
+        )
+        error_handling.write_report(os.path.join(out_dir, 'fuelanalyst_errors.csv'))
+        raise ValueError(message)
     invalid_attributes = [
         name for name, params in stand_summary_params.items()
         if params.get('summary_permutation', 'all') == 'combined'
@@ -229,7 +242,7 @@ def _validate_stand_summary_permutations(stand_summary_params: dict, out_dir: st
 def fuel_analyst(
         in_dir: str,
         out_dir: str,
-        surface_fire_intensity_model: str,
+        surface_fire_intensity_model: str = 'Thomas',
         stand_summary_params: Optional[dict] = None,
         woody_debris_params: Optional[dict] = None,
         conpyro_params: Optional[dict] = None,
@@ -237,16 +250,20 @@ def fuel_analyst(
         gen_conpyro_df: bool = False,
         gen_fofem_gui_app_tree_df: bool = False,
         gen_fofem_consume_df: bool = False,
-        tree_sampling_params: Optional[dict] = None
+        tree_sampling_params: Optional[dict] = None,
+        crown_fire_intensity_model: str = 'Thomas'
 ) -> None:
     """
     Process Survey123 fuel attributes and write the selected result tables.
 
     :param in_dir: Path to the input folder containing the survey data: one folder per form (1_Plot_Attributes, ...),
-        each holding that form's tables as CSV files, an Excel workbook (.xlsx, .xlsm), or an unzipped file geodatabase
-        (.gdb), as downloaded from ArcGIS Survey123 or ArcGIS Online. The format is detected for each form.
+        each holding that form's tables in one of the eight supported formats (CSV, Excel, file geodatabase,
+        GeoPackage, SQLite, GeoJSON, Parquet, or Feather; see the README). The format is detected for each form.
     :param out_dir: Path to the output folder where results will be saved.
-    :param surface_fire_intensity_model: Model to use for surface fire intensity calculations.
+    :param surface_fire_intensity_model: Equation that converts the flame length estimated from bark char height into
+        surface fireline intensity: 'Thomas' (default) or 'Byram'. Byram's equation grows faster with flame length than
+        Thomas, so it overestimates surface fire intensity relative to crown fire intensity, and a tree charred to
+        roughly 35 to 60 percent of its height can then receive a higher intensity than a fully engulfed tree.
     :param stand_summary_params: Dictionary containing stand summary parameters.
     :param woody_debris_params: Dictionary containing parameters for woody debris processing.
     :param conpyro_params: Dictionary containing ConPyro parameters.
@@ -260,6 +277,9 @@ def fuel_analyst(
     :param gen_fofem_consume_df: Boolean indicating whether to generate the FOFEM consumption DataFrame.
     :param tree_sampling_params: Sampling DBH thresholds and optional parent protocol overrides.
         Defaults to default_tree_sampling_dict; independent of stand-summary output classes.
+    :param crown_fire_intensity_model: Equation for the fireline intensity of trees charred to their full height
+        (fully engulfed, active crown fire; flame length 2.5 times the tree's own height): 'Thomas' (default, on the
+        full flame length) or 'Butler' (on the flame above the canopy, 1.5 times tree height).
     :return: None. Every completed run writes master_fuel_df.csv and
         fuelanalyst_errors.csv; model-preparation outputs depend on the generation
         flags.
@@ -440,7 +460,8 @@ def fuel_analyst(
                                                        gen_conpyro_df,
                                                        tree_sampling_params=tree_sampling_params,
                                                        selected_plot_ids=set(id_list),
-                                                       parent_df=tree_parents)
+                                                       parent_df=tree_parents,
+                                                       crown_fire_intensity_model=crown_fire_intensity_model)
             elif form == 'cover':
                 form_df, add_columns = cc.process_canopy_cover(form_source, out_path)
             elif form == 'woody':
@@ -562,7 +583,7 @@ if __name__ == '__main__':
     examples_dir = helper.get_examples_dir(os.path.dirname(__file__))
     _in_dir = os.path.join(examples_dir, 'data', 'Survey123_Data')
     _out_dir = os.path.join(examples_dir, 'results', 'fuel_analyst')
-    _surface_fire_intensity_model = 'Byram'
+    _surface_fire_intensity_model = 'Thomas'
     _stand_summary_dict = None      # Uses default stand summary settings if None
     _woody_debris_dict = None       # Uses default woody debris settings if None
     _conpyro_dict = None            # Uses default ConPyro settings if None

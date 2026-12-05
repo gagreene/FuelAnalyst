@@ -77,13 +77,15 @@ The main files are:
 - `master_tree_df.csv` — detailed tree results (all trees, live and dead)
 - `conpyro_df.csv` — prepared ConPyro inputs
 - `fbp_prep_df.csv` — prepared BC FBP fuel-typing inputs
-- `fofem_gui_app_tree_mortality_df.csv` — tree-mortality input for the standalone FOFEM GUI application
+- `fofem_gui_app_tree_mortality_df.csv` — tree-mortality input for the standalone FOFEM GUI application (only with `gen_fofem_gui_app_tree_df=True`)
 - `fofem_consume_si_df.csv` (or `fofem_consume_imperial_df.csv`) — prepared FOFEM consumption inputs; filename encodes the configured `fofem_processing_units` (default SI)
 - `fuelanalyst_errors.csv` — every data-quality issue encountered during the run, by plot and reporting source
 
-The example enables all three model-preparation switches, so all seven files
-above should exist after it completes. Runs with different switches omit the
-corresponding optional preparation files.
+The example enables the ConPyro and FOFEM consumption switches, so six of the
+files above should exist after it completes. `fofem_gui_app_tree_mortality_df.csv`
+is written only with `gen_fofem_gui_app_tree_df=True`, as in the next section.
+Runs with different switches omit the corresponding optional preparation files.
+For the included example, `fuelanalyst_errors.csv` has only a header row.
 
 Check `fuelanalyst_errors.csv` after every completed run. FuelAnalyst
 continues when individual inputs are invalid (e.g. tree-density inputs,
@@ -122,12 +124,11 @@ The tables can also be Excel workbooks, file geodatabases, GeoPackages, SQLite f
 Create a file named `run_fuel_analyst.py` outside your input and output folders:
 
 ```python
-from fuel_analyst import fuel_analyst
+from fuel_analyst.fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir=r"C:\path\to\Survey123_Data",
     out_dir=r"C:\path\to\FuelAnalyst_results",
-    surface_fire_intensity_model="Byram",
     gen_conpyro_df=True,
     gen_fofem_gui_app_tree_df=True,
     gen_fofem_consume_df=True,
@@ -147,12 +148,11 @@ For macOS/Linux paths, use forms such as `/home/name/data/Survey123_Data` withou
 Model-preparation files are optional:
 
 ```python
-from fuel_analyst import fuel_analyst
+from fuel_analyst.fuel_analyst import fuel_analyst
 
 fuel_analyst(
     in_dir="path/to/Survey123_Data",
     out_dir="path/to/results",
-    surface_fire_intensity_model="Byram",
 )
 ```
 
@@ -175,7 +175,7 @@ Windows x64. For an installed FuelAnalyst wheel, install the separate
 (x64). The runtime wheel contains the executable and its two CSVs; it does not bundle the
 Microsoft DLLs. A Git source checkout contains the tracked runtime bundle directly.
 `FUEL_ANALYST_FOFEM_DIR` can override either location with an equivalent FOFEM 6.9.4 batch
-directory. See [Official FOFEM runtime installation](README.md#installation) for details.
+directory. See [Official FOFEM runtime installation](README.md#optional-fire-model-dependencies) for details.
 
 Tree mortality automation always uses pyfofem's CRNSCH model. To use the official application
 for mortality separately, generate the hand-off CSV with

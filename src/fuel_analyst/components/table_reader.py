@@ -463,7 +463,7 @@ def _read_file_table(
     except ImportError as exc:
         raise ImportError(
             f'Reading {_LABELS[source.kind]} tables needs the pyarrow package: pip install pyarrow '
-            f'(or pip install "fuel-analyst[parquet]")'
+            f'(or, from the FuelAnalyst repository root, pip install -e ".[parquet]")'
         ) from exc
     print(f'\tGetting DataFrame from {_LABELS[source.kind]} file at: {path}')
     try:

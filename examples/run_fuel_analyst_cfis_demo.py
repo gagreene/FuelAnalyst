@@ -108,7 +108,7 @@ def main() -> None:
     fuel_analyst(
         in_dir=IN_DIR,
         out_dir=FUEL_ANALYST_RESULTS_DIR,
-        surface_fire_intensity_model='Byram',
+        surface_fire_intensity_model='Thomas',
         gen_conpyro_df=True,
         gen_fofem_gui_app_tree_df=False,
         gen_fofem_consume_df=True,
