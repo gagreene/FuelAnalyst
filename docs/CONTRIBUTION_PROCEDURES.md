@@ -31,12 +31,15 @@ estimate. To add a species:
    - `name`: a unique code, exactly as it is entered in `pc_species_N` or `pc_species_N_other` (codes are
      case-sensitive).
    - `label`: `[Group] CODE - common name`. The group must be `Herb/Forb`, `Grass`, `Shrub`, or
-     `Moss/Lichen`. `plants_regen` reads the functional group from this text, not from `func_group`.
+     `Moss/Lichen`. `plants_regen` reads the grass, herb and forb, and shrub subtotals from this text.
    - `pl_code`: the PhotoLoad series whose equation estimates the biomass: `AMAL`, `MARE`, `SYAL`,
      `VAGL`, `VASC`, `ARLA`, `CARU`, `FESC`, or `XETE`, or `MOSS` or `TREE` for zero biomass. Use
      the series of the closest listed species in growth form, starting with the same genus.
-   - `scientific_name`, `func_group`, `pl_code_alt` (an alternative series considered), `other_name`,
-     and `notes` are informational. Complete them for the new row.
+   - `func_group`: the same group as the label (`Grass`, `Herb/Forb`, `Shrub`, `Moss/Lichen`, or `Tree`).
+     It places the species in the group averaged for an `OTHER` species of that group, and
+     `tests/unit/test_plants_regen.py` checks that it matches the label.
+   - `scientific_name`, `pl_code_alt` (an alternative series considered), `other_name`, and `notes` are
+     informational. Complete them for the new row.
 2. Copy the file unchanged to
    `docs/survey123/survey123_forms/CWC Fuels 2 - Plants and Regen/media/plant_photoload.csv`. The
    Survey123 form builds its species list from that copy, so the two files must stay identical, and

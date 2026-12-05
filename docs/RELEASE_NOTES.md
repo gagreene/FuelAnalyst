@@ -1,6 +1,20 @@
 # Release notes
 
-## Unreleased
+## 0.6.0
+
+This is a minor release: fireline intensity from bark char height is recalculated, several calculations and classifications are corrected, and the orchestrator modules are renamed so the package root imports the functions. Results of burned plots, and some stand canopy bulk density columns, change and are not comparable with 0.5.x. Review the steps below before reusing existing scripts, configurations, or results.
+
+### Breaking changes and action needed
+
+- **Recompute results of burned plots.** Char-derived flame length and fireline intensity change for every burned plot (Thomas by default, and 2.5 times tree height for fully charred trees). Passing `surface_fire_intensity_model='Byram'` restores the previous surface equation only; fully charred trees use the new flame length with either option.
+- **Recompute stand canopy bulk density.** `stand_cbd_kgpm3_*` columns for groups that include trees without a crown depth (for example conifer, broadleaf, or total) drop; the live columns and `conpyro_df.csv` are unchanged.
+- **Update imports.** Import the functions from the package root (`from fuel_analyst import fuel_analyst, run_conpyro`), and use `fuel_analyst.pipeline` and `fuel_analyst.fire_models` for the default dictionaries. The old module paths still work with a `DeprecationWarning`, but `import fuel_analyst.fuel_analyst as m` and attribute chains through the package now give the function. Logging configuration that names the `fuel_analyst.run_conpyro` logger must use `fuel_analyst.fire_models`.
+- **Check stand summary configurations.** A `summary_permutation` other than `'all'`, `'exact'`, or `'combined'` now stops the run (`invalid_summary_permutation`) instead of being treated as `'all'`.
+- **Update error-report filters.** The issue codes `decayed_tree_not_modellable` and `decayed_tree_dbh_missing` are removed; `invalid_summary_permutation` is new.
+- **Republish the Plants and Regen form** (version `2026.12.05`) so it shows the corrected labels of BEVU, CARO, and HYPE. Existing exports need no change, since they store species codes.
+- **Review FOFEM consumption inputs.** `CoverGroup` changes for sagebrush shrublands (now `Sagebrush`) and HE plots (now `GrassGroup`), and `FuelCategory` now ignores the case of `treatment_type`.
+
+### Changes
 
 - **`from fuel_analyst import fuel_analyst, run_conpyro` now returns the functions.** The orchestrator modules are renamed: `fuel_analyst/fuel_analyst.py` is now `fuel_analyst/pipeline.py` and `fuel_analyst/run_conpyro.py` is now `fuel_analyst/fire_models.py`. A module named like the package and its function made the package-root import return the module instead of the function (`TypeError: 'module' object is not callable`). The old module paths still work: `from fuel_analyst.fuel_analyst import default_conpyro_dict` keeps working with a `DeprecationWarning` and gives the same objects as the new module, and `python -m fuel_analyst.fuel_analyst` still runs the example. String targets such as `mock.patch('fuel_analyst.fuel_analyst.<name>')` import the old module path, so they still reach the new module. Only access through the package attribute changes: `import fuel_analyst.fuel_analyst as m` and `fuel_analyst.fuel_analyst.<name>` written as an attribute chain now give the function, so use `fuel_analyst.pipeline` and `fuel_analyst.fire_models` for module-level access. Log records from the fire-model runner now come from the `fuel_analyst.fire_models` logger (the report column is still ConPyro Fire Behavior).
 - **Fireline intensity from char height now uses Thomas for surface and crown fire, with a flame length of 2.5 times height for fully charred trees.** `stand_fire_intensity_kWpm_*` and `stand_flame_length_m_*` (and `tree_flame_length` and `tree_fire_intensity` in the per-form `3_Trees/tree_plot_2.csv` output) change on burned plots, so values from earlier releases are not comparable.
@@ -17,7 +31,7 @@
 - **plant_photoload.csv groups.** BEVU (common barberry) is labelled `[Shrub]`, CARO and HYPE are labelled `[Herb/Forb]`, and CLOC (blue virgin's bower) has the functional group Shrub, so the label and `func_group` agree for every species. BEVU cover now counts in the shrub subtotal instead of herbs and forbs. Republish the Plants and Regen form to show the new labels.
 - **Packaging and licence metadata.** The FOFEM 6.9.4 bundle's text files (README.txt, doc/LICENSE, fof_spp.csv, Emission_Factors.csv) are now stored with their upstream CRLF line endings, so they match the SHA-256 hashes in PROVENANCE.md in every checkout and in wheels built on Linux or macOS. `CITATION.cff` lists both licences (Apache-2.0 and MIT), `NOTICE.txt` names the two bundled components, and the notices in `licenses/` state which vendored code they cover.
 - **Development setup.** pytest no longer collects `tests/results` (`norecursedirs`), so a bare `pytest` works in a clone with local test output; `examples/results/` is ignored by Git; the unused `tests/utils` package is removed.
-- **Documentation.** The README, quick start, codebase notes, Technical Reference, tutorial, and test and contribution guides were checked against the code and corrected. The examples now import `fuel_analyst` and `run_conpyro` from their modules, since `from fuel_analyst import fuel_analyst` returns the module of the same name.
+- **Documentation.** The README, quick start, codebase notes, Technical Reference, tutorial, and test and contribution guides were checked against the code and corrected. The examples import `fuel_analyst` and `run_conpyro` from the package root.
 
 ## 0.5.2
 
