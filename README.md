@@ -2,9 +2,9 @@
 
 [![Tests](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml/badge.svg)](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml)
 
-FuelAnalyst is an open-source Python package that calculates fuel loads and fire model inputs from forest fuel inventory data. From plot, tree, understory vegetation, canopy cover, and woody debris measurements, FuelAnalyst estimates stand structure, tree biomass, canopy fuel attributes, and woody debris, shrub, herb, duff, and litter loads. The results are formatted as inputs to the Conifer Pyrometrics (ConPyro), Crown Fire Initiation and Spread (CFIS), and First Order Fire Effects (FOFEM) models. FuelAnalyst can also run these models to estimate fire behaviour, fuel consumption, smoke emissions, and tree mortality under a range of weather conditions.
+FuelAnalyst is an open-source Python package that calculates fuel loads and fire model inputs from forest fuel inventory data. From plot, tree, understory vegetation, canopy cover, and woody debris measurements, FuelAnalyst estimates stand structure, tree biomass, canopy fuel attributes, and woody debris, shrub, herb, duff, and litter loads. The results are formatted as inputs to the Conifer Pyrometrics (ConPyro; Perrakis et al. 2023, 2026), Crown Fire Initiation and Spread (CFIS), and First Order Fire Effects (FOFEM) models. FuelAnalyst can also run these models to estimate fire behaviour, fuel consumption, smoke emissions, and tree mortality under a range of weather conditions.
 
-Optional tools assign Canadian Fire Behaviour Prediction (FBP) System fuel types in British Columbia and extract fire weather from Natural Resources Canada rasters. FuelAnalyst was developed for fuel and wildfire research in Canada and the northwestern United States.
+Optional tools assign Canadian Forest Fire Behaviour Prediction (FBP) System (Forestry Canada Fire Danger Group 1992; Wotton et al. 2009) fuel types in British Columbia and extract fire weather from Natural Resources Canada rasters. FuelAnalyst was developed for fuel and wildfire research in Canada and the northwestern United States.
 
 Input data are tables in a documented layout, stored as CSV, Excel, GeoPackage, SQLite, GeoJSON, Parquet, Feather, or file geodatabase. The layout follows the ArcGIS Survey123 export convention. Matching field protocols, Survey123 forms, and paper data entry forms are in [`docs/survey123/`](docs/survey123/), but tables built by other means work if they follow the same layout (see [Input data](#input-data)).
 
@@ -551,7 +551,7 @@ measured bark char height, independent of any weather-driven fire behaviour mode
 
 **Predicted fire behaviour and fire effects for the ten unburned plots across each plot's 85th to 95th
 percentile Fire Weather Index band.** Conifer Pyrometrics and FOFEM predictions are compared between treated (blue) and
-untreated (grey) plots. (a) Head fire intensity. (b) Total CO2 emissions, flaming plus smoldering (kg/m2), are shown as
+untreated (grey) plots. (a) Head fire intensity. (b) Total CO2 emissions, flaming plus smoldering (kg/m²), are shown as
 box plots of each plot's scenarios; boxes span the interquartile range, lines mark the median, and whiskers extend to
 1.5 times the interquartile range. (c) The share of scenarios in each fire type per plot. (d) The share of scenarios in
 each fire severity class per plot, defined by the proportion of basal area killed according to the FOFEM crown scorch

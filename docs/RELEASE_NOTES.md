@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Documentation
+
+- **Citations match the paper.** ConPyro is cited as Perrakis et al. (2023, 2026) instead of the 2020 conference paper, and the Canadian Forest Fire Behaviour Prediction (FBP) System as Forestry Canada Fire Danger Group (1992) and Wotton et al. (2009), in the README, the technical reference, and the tutorial; the technical reference references are renumbered (26 entries), and two entries are corrected (CFIS page S133, Thomas DOI). The tutorial cites the FOFEM 6.9.4 user guide (Lutes 2026) and says FBP instead of CFFBPS.
+- **Citation metadata.** `CITATION.cff` adds Simon Fraser University to the affiliation of Perrakis, as in the paper; the Zenodo record is updated at the next release.
+- **Technical reference wording.** Equation introductions are complete sentences, sentences no longer start with a function or variable name, unit exponents (m², m³, kg/m², kg/m³) and R² are superscripts, and the `fbp_fuel_type` description reads "FBP fuel type".
+
 ## 0.6.0
 
 This is a minor release: fireline intensity from bark char height is recalculated, several calculations and classifications are corrected, and the orchestrator modules are renamed so the package root imports the functions. Results of burned plots, and some stand canopy bulk density columns, change and are not comparable with 0.5.x. Review the steps below before reusing existing scripts, configurations, or results.
