@@ -52,7 +52,7 @@ The attributes that can be included in the stand summary dictionary are listed i
 | fsg | tree_fsg | Fuel strata gap | m |
 | crwn_dpth | tree_crwn_dpth | Crown depth (tree height minus crown base height; live trees only) | m |
 | cfl | tree_cfl_cnbe_ha | Canopy fuel load (= foliage CNBE) | kgpm2 |
-| cbd | tree_cfl_cnbe_ha and tree_crwn_dpth_wtd | Canopy bulk density (canopy fuel load divided by BA-weighted crown depth) | kgpm3 |
+| cbd | tree_cfl_cnbe_ha and tree_crwn_dpth | Canopy bulk density (canopy fuel load divided by the mean crown depth, weighted by tree density or by BA) | kgpm3 |
 | foliage | tree_foliage_cnbe_ha | Foliage biomass (CNBE) | kgpm2 |
 | branches | tree_branches_cnbe_ha | Branch biomass (CNBE) | kgpm2 |
 | wood | tree_wood_cnbe_ha | Wood biomass (CNBE) | kgpm2 |
@@ -154,6 +154,8 @@ In "combined" mode, live plus dead is read as all statuses, and conifer plus bro
 
 ### 2.2.4 Metrics
 
+> **Breaking change in 0.6.0: stand means.** The metric mean is now the standard mean, weighted by tree density (trees per hectare), and the basal-area-weighted mean that mean selected in 0.5.x is now mean_bawtd. In the default master_fuel_df.csv, the 110 basal-area-weighted columns keep their values under new names that end in _mean_bawtd, and the 72 cbh, dcbh, and fsg columns that end in _mean keep their names but now hold per-stem means, so a script that reads them gets different numbers without any error. A configuration that requests metrics \["mean"\] changes meaning in the same way, including the fixed-name ConPyro entries ([2.4.1.2](#2412-metric-rule)); change it to \["mean_bawtd"\] to keep basal-area weighting. The migration table by column name is in the [release notes](RELEASE_NOTES.md#migration-table-for-stand-means).
+
 The metrics field lists the summary statistics computed for each attribute and subset. Which metrics an attribute accepts depends on the attribute, as listed in Table 7. FuelAnalyst enforces the fixed metrics and records a warning when a dictionary requests something else.
 
 **Table 7.** Metrics accepted by each attribute.
@@ -161,27 +163,34 @@ The metrics field lists the summary statistics computed for each attribute and s
 | **Metric** | **Description** | **Attributes** |
 |----|----|----|
 | sum | Sum across the trees in the subset (per ha) | dens, ba, cfl, foliage, branches, wood, bark, foliage_fofem, branches_fofem (sum is the only metric these attributes accept) |
-| mean | BA-weighted mean ([3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)): the sum of tree value × BA/ha divided by the sum of BA/ha across the subset | ht, cbh, dcbh, fsg, flame_length, fire_intensity |
-| min | Minimum per-tree value in the subset | ht, cbh, dcbh, fsg, flame_length, fire_intensity |
-| max | Maximum per-tree value in the subset | ht, cbh, dcbh, fsg, flame_length, fire_intensity |
+| mean | Standard (per-stem) mean ([3.3.10](#3310-tree-weighting-and-stand-level-summaries), Eq. 11): the sum of tree value × trees/ha divided by the sum of trees/ha across the trees of the subset that have a value | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity; cbd (per-stem mean crown depth) |
+| mean_bawtd | BA-weighted mean ([3.3.10](#3310-tree-weighting-and-stand-level-summaries), Eq. 12): the sum of tree value × BA/ha divided by the sum of BA/ha across the trees of the subset that have a value | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity; cbd (BA-weighted mean crown depth) |
+| min | Minimum per-tree value in the subset | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity |
+| max | Maximum per-tree value in the subset | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity |
+
+For the weighted attributes, sum returns the sum of tree value × BA/ha (a basal-area product that is rarely useful on its own); the default dictionaries do not request it. The min and max metrics are raw tree values, not weighted: they cover every tree of the subset that has a value, except records with a stem count of zero, which are left out of the extremes. A tree whose density could not be calculated (for example a missing plot radius) is a measured tree and stays in the min and max, while it carries no weight in either mean.
 
 #### 2.2.4.1 Fixed metrics
 
-The rule uses each entry's resolved att_source (or the entry name when att_source is omitted). The attributes dens, ba, cfl, foliage, branches, wood, bark, foliage_fofem, and branches_fofem are sum-only, and cbd has an empty metric list. If a dictionary requests other metrics for these attributes, FuelAnalyst replaces them with the fixed value and records a warning. For example, the default cfl entry produces only \_sum columns, not \_min, \_max, or \_mean. In entries that are not subject to a fixed rule, a metric name that is not sum, mean, min, or max produces no output column.
+The rule uses each entry's resolved att_source (or the entry name when att_source is omitted). The attributes dens, ba, cfl, foliage, branches, wood, bark, foliage_fofem, and branches_fofem are sum-only, and cbd has its own rule ([2.2.4.2](#2242-canopy-bulk-density)). If a dictionary requests other metrics for these attributes, FuelAnalyst replaces them with the fixed value and records a warning (fixed_metrics_overridden). For example, the default cfl entry produces only \_sum columns, not \_min, \_max, or \_mean. In entries that are not subject to a fixed rule, a metric name that is not sum, mean, mean_bawtd, min, or max produces no output column.
 
 #### 2.2.4.2 Canopy bulk density
 
-The cbd attribute ignores metrics. The output name has no metric suffix, and the stand-level value is the subset's canopy fuel load divided by the BA-weighted mean crown depth of the same trees that have a crown depth.
+The cbd attribute accepts the metrics mean and mean_bawtd, alone or together, and the default dictionary requests both. The stand-level value is the subset's canopy fuel load (the sum of tree CFL over every tree of the subset) divided by the mean crown depth of the trees that have a crown depth (Eq. 13). The metric names the weighting of that mean crown depth, and the output name ends in it: stand_cbd_kgpm3_live_conifer_mean uses the standard (per-stem) mean crown depth and stand_cbd_kgpm3_live_conifer_mean_bawtd the BA-weighted one. Stand CBD is not computed from the stand height and CBH means. An empty, None, or omitted metrics list (the 0.5.x convention, when cbd ignored metrics) is read as \["mean_bawtd"\] without a warning, which gives the previous BA-weighted values under the new name. A nonempty list with no valid metric (for example, \["sum"\]) is also replaced with \["mean_bawtd"\] and a warning (fixed_metrics_overridden), and a list that mixes valid and invalid names keeps the valid names with the same warning.
 
 #### 2.2.4.3 ConPyro and FOFEM entries
 
-The ConPyro and FOFEM stand entries are configured through conpyro_params and fofem_consume_params. A same-named key supplied in stand_summary_params is replaced when those entries are merged. The six single-column ConPyro entries for height, canopy base height, and fuel strata gap (conpyro_ht\_\*, conpyro_cbh\_\*, and conpyro_fsg) each write one output column, so they accept exactly one of min, max, or mean (default mean). A metric listed more than once counts once, so \["max", "max"\] is read as \["max"\] without a warning. No metric, several different metrics, or an unknown metric is replaced with \["mean"\] and a warning is recorded. The fixed-metric rule above takes precedence over this single-column rule.
+The ConPyro and FOFEM stand entries are configured through conpyro_params and fofem_consume_params. A same-named key supplied in stand_summary_params is replaced when those entries are merged. The six single-column ConPyro entries for height, canopy base height, and fuel strata gap (conpyro_ht\_\*, conpyro_cbh\_\*, and conpyro_fsg) each write one output column, so they accept exactly one of min, max, mean, or mean_bawtd (default mean_bawtd, so conpyro_df.csv keeps the BA-weighted values of earlier releases). The two canopy bulk density entries (conpyro_cbd_ovrstry and conpyro_cbd_midstry) also write one column and accept exactly one of mean or mean_bawtd (default mean_bawtd). A metric listed more than once counts once, so \["max", "max"\] is read as \["max"\] without a warning. No metric, several different metrics, or an unknown metric is replaced with \["mean_bawtd"\] and a warning (single_metric_overridden) is recorded; an empty list for a canopy bulk density entry is the legacy form and is read as \["mean_bawtd"\] without a warning. An entry whose att_source cannot supply any allowed metric stops the run with an error (model_field_metric_unsupported). The fixed-metric rule above takes precedence over this single-column rule.
 
 #### 2.2.4.4 Missing tree values
 
-In a BA-weighted mean, only the trees that have a value for the attribute carry weight: the denominator is the BA/ha of those trees, so a tree with a missing value (for example, a dead tree with no cbh) does not dilute the mean. Where no tree has a value, or no tree matches a summary and class, the output is missing and not 0 (for example, flame_length and fire_intensity for unburned plots, and fsg where no tree has a fuel bed height; Table 3). The default metrics are sum for the sum-only attributes, max and mean for ht, and min, max, and mean for cbh, dcbh, fsg, flame_length, and fire_intensity.
+In both means, only the trees that have a value for the attribute carry weight: the denominator is the density (standard mean) or the BA/ha (BA-weighted mean) of those trees, so a tree with a missing value (for example, a dead tree with no cbh) does not dilute the mean. Where no tree has a value, the weights sum to zero, or no tree matches a summary and class, the output is missing and not 0 (for example, flame_length and fire_intensity for unburned plots, and fsg where no tree has a fuel bed height; Table 3). A retained dead stem ([3.3.1](#331-input-preparation-and-merging-of-saplings)) whose weighted product is missing makes the value of its plot missing for that summary, as it does for sums. The default metrics are sum for the sum-only attributes, max and mean_bawtd for ht; min, max, mean_bawtd, and mean for cbh, dcbh, and fsg; min, max, and mean_bawtd for flame_length and fire_intensity; and mean_bawtd and mean for cbd. The BA-weighted values are the default result of every weighted attribute, and the standard mean is added for cbh, dcbh, fsg, and cbd; request it for the others.
 
-**Warnings.** These configuration warnings are not tied to a plot, so they appear under General Error in fuelanalyst_errors.csv.
+**Warnings.** These configuration warnings are not tied to a plot, so they appear under General Error in fuelanalyst_errors.csv. The issue codes are fixed_metrics_overridden and single_metric_overridden (a replaced metric list), unsupported_stand_metric (a skipped mean, see [2.2.4.5](#2245-custom-attribute-sources)), and model_field_metric_unsupported (an error that stops the run).
+
+#### 2.2.4.5 Custom attribute sources
+
+The two means are defined for the seven weighted attributes (ht, cbh, dcbh, fsg, crwn_dpth, flame_length, and fire_intensity, directly or through att_source) and, as a crown-depth weighting, for cbd. An entry whose att_source resolves to any other tree column, such as dbh or a custom tree\_\<key\> column, supports sum, min, and max only. A request for mean or mean_bawtd on such a source is skipped and recorded once as a warning (unsupported_stand_metric), and the entry keeps its other valid metrics: att_source "dbh" with \["max", "mean"\] gives max only. Matching an existing tree column is not enough for a weighted mean, since species codes are categorical, tree_ba_ha is already expanded per hectare, and tree_ht_wtd is already weighted. In 0.5.x, mean on such a source returned the sum, so an entry that relied on that loses the column. An entry with override_field_name True (a fixed-name model field) that needs a mean its source cannot supply stops the run with an error (model_field_metric_unsupported) before any plot is processed, and the error is written to fuelanalyst_errors.csv. To average crown depth, use att_source "crwn_dpth", for example an entry named crown_depth with summary \["live", "conifer"\], summary_permutation "combined", metrics \["mean", "mean_bawtd"\], and units "m", which writes stand_crown_depth_m_live_conifer_mean and stand_crown_depth_m_live_conifer_mean_bawtd.
 
 ### 2.2.5 DBH size classes
 
@@ -281,16 +290,16 @@ The stand_attributes sub-dictionary maps ConPyro input column names to the corre
 | **ConPyro column** | **Source attribute** | **Summary** | **DBH class (cm)** | **Metric** | **User-adjustable settings** |
 |----|----|----|----|----|----|
 | conpyro_cfl_ovrstry | cfl | live + conifer (combined) | 0 to inf (all trees) | sum | None |
-| conpyro_cbd_ovrstry | cbd | live + conifer (combined) | 0 to inf (all trees) | none | None |
+| conpyro_cbd_ovrstry | cbd | live + conifer (combined) | 0 to inf (all trees) | mean_bawtd | metric: one of mean or mean_bawtd |
 | conpyro_cfl_midstry | cfl | live + conifer (combined) | 0 to 0 (no trees) | sum | None |
-| conpyro_cbd_midstry | cbd | live + conifer (combined) | 0 to 0 (no trees) | none | None |
+| conpyro_cbd_midstry | cbd | live + conifer (combined) | 0 to 0 (no trees) | mean_bawtd | metric: one of mean or mean_bawtd |
 | conpyro_dead_branch_fl_midstry | branches | dead (combined) | 0 to 0 (no trees) | sum | None |
-| conpyro_ht_ovrstry_live | ht | live + conifer (combined) | 0 to inf (all trees) | mean | metric: one of min, max, or mean |
-| conpyro_ht_midstry_live | ht | live + conifer (combined) | 0 to 0 (no trees) | mean | metric: one of min, max, or mean |
-| conpyro_ht_midstry_dead | ht | dead (combined) | 0 to 0 (disabled) | mean | metric: one of min, max, or mean |
-| conpyro_cbh_ovrstry | cbh | live + conifer (combined) | 0 to inf (all trees) | mean | summary (cbh options below); metric: one of min, max, or mean |
-| conpyro_cbh_midstry | cbh | live + conifer (combined) | 0 to 0 (no trees) | mean | summary (cbh options below); metric: one of min, max, or mean |
-| conpyro_fsg | cbh | live + conifer (combined) | 0 to inf (all trees) | mean | att_source: cbh or fsg; summary; metric: one of min, max, or mean |
+| conpyro_ht_ovrstry_live | ht | live + conifer (combined) | 0 to inf (all trees) | mean_bawtd | metric: one of min, max, mean, or mean_bawtd |
+| conpyro_ht_midstry_live | ht | live + conifer (combined) | 0 to 0 (no trees) | mean_bawtd | metric: one of min, max, mean, or mean_bawtd |
+| conpyro_ht_midstry_dead | ht | dead (combined) | 0 to 0 (disabled) | mean_bawtd | metric: one of min, max, mean, or mean_bawtd |
+| conpyro_cbh_ovrstry | cbh | live + conifer (combined) | 0 to inf (all trees) | mean_bawtd | summary (cbh options below); metric: one of min, max, mean, or mean_bawtd |
+| conpyro_cbh_midstry | cbh | live + conifer (combined) | 0 to 0 (no trees) | mean_bawtd | summary (cbh options below); metric: one of min, max, mean, or mean_bawtd |
+| conpyro_fsg | cbh | live + conifer (combined) | 0 to inf (all trees) | mean_bawtd | att_source: cbh or fsg; summary; metric: one of min, max, mean, or mean_bawtd |
 
 #### 2.4.1.1 Midstory entries
 
@@ -298,7 +307,7 @@ The midstory entries use the DBH class \[0, 0\]. A class includes its lower boun
 
 #### 2.4.1.2 Metric rule
 
-The six entries for height, canopy base height, and fuel strata gap (conpyro_ht\_\*, conpyro_cbh\_\*, and conpyro_fsg) each write one column, so they accept exactly one metric, min, max, or mean, with mean as the default. A metric listed more than once counts once. No metric, several different metrics, or an unknown metric is replaced with mean and a warning is recorded ([2.2.4](#224-metrics)). The canopy fuel load and dead branch entries are fixed to sum, and the canopy bulk density entries have no metric.
+The six entries for height, canopy base height, and fuel strata gap (conpyro_ht\_\*, conpyro_cbh\_\*, and conpyro_fsg) each write one column, so they accept exactly one metric: min, max, mean (the standard, per-stem mean), or mean_bawtd (the BA-weighted mean), with mean_bawtd as the default, so conpyro_df.csv keeps the values of earlier releases. The two canopy bulk density entries accept exactly one of mean or mean_bawtd (default mean_bawtd), which sets the weighting of the mean crown depth that divides the canopy fuel load ([3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density)). A metric listed more than once counts once. No metric, several different metrics, or an unknown metric is replaced with mean_bawtd and a warning is recorded ([2.2.4](#224-metrics)). The canopy fuel load and dead branch entries are fixed to sum. A cached or copied 0.5.x dictionary with metrics \["mean"\] now selects the per-stem mean for the fixed-name column (for example, conpyro_fsg) and so changes a ConPyro input without any error; change it to \["mean_bawtd"\] to reproduce earlier results.
 
 #### 2.4.1.3 Summary options for canopy base height and fuel strata gap
 
@@ -569,7 +578,7 @@ The average shrub height is the cover-weighted mean height of the recorded shrub
 
 ## 3.3 Trees and Stand Structure
 
-Tree and stand structure outputs are produced by the trees component (form folder 3_Trees). Two input tables are processed: individual trees (tree_plot_2.csv) and saplings (sapling_1.csv). The plot-level survey table (survey_0.csv) supplies the plot radii. The component calculates, for each tree record, the following in order, because each step uses the results of the earlier ones (for example, biomass needs the imputed height): input preparation and the merging of saplings into the tree table ([3.3.1](#331-input-preparation-and-merging-of-saplings)); classification by DBH, decay class, and tree type ([3.3.2](#332-classification-dbh-class-decay-class-and-tree-type)); density and basal area ([3.3.3](#333-density-and-basal-area)); height imputation ([3.3.4](#334-height-imputation-temesgen-model-2)); crown geometry ([3.3.5](#335-crown-geometry-cbh-dcbh-crown-depth-and-fsg)); biomass ([3.3.6](#336-tree-biomass-canadian-national-biomass-equations-cnbe)); crown fuels ([3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density)); FOFEM tree attributes ([3.3.8](#338-fofem-tree-attributes)); and fire behaviour attributes ([3.3.9](#339-fire-behaviour-attributes-flame-length-and-fire-line-intensity)). The tree attributes are then basal-area weighted and aggregated to stand-level summaries using the stand summary dictionary ([3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)), and the stand species composition is recorded ([3.3.11](#3311-stand-composition)). The full tree-level table is written to 3_Trees/tree_plot_2.csv in the output folder, a selection of its columns for FOFEM mortality to master_tree_df.csv, and the stand-level results are merged into master_fuel_df.csv.
+Tree and stand structure outputs are produced by the trees component (form folder 3_Trees). Two input tables are processed: individual trees (tree_plot_2.csv) and saplings (sapling_1.csv). The plot-level survey table (survey_0.csv) supplies the plot radii. The component calculates, for each tree record, the following in order, because each step uses the results of the earlier ones (for example, biomass needs the imputed height): input preparation and the merging of saplings into the tree table ([3.3.1](#331-input-preparation-and-merging-of-saplings)); classification by DBH, decay class, and tree type ([3.3.2](#332-classification-dbh-class-decay-class-and-tree-type)); density and basal area ([3.3.3](#333-density-and-basal-area)); height imputation ([3.3.4](#334-height-imputation-temesgen-model-2)); crown geometry ([3.3.5](#335-crown-geometry-cbh-dcbh-crown-depth-and-fsg)); biomass ([3.3.6](#336-tree-biomass-canadian-national-biomass-equations-cnbe)); crown fuels ([3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density)); FOFEM tree attributes ([3.3.8](#338-fofem-tree-attributes)); and fire behaviour attributes ([3.3.9](#339-fire-behaviour-attributes-flame-length-and-fire-line-intensity)). The tree attributes are then weighted (by basal area, and by density for the standard means) and aggregated to stand-level summaries using the stand summary dictionary ([3.3.10](#3310-tree-weighting-and-stand-level-summaries)), and the stand species composition is recorded ([3.3.11](#3311-stand-composition)). The full tree-level table is written to 3_Trees/tree_plot_2.csv in the output folder, a selection of its columns for FOFEM mortality to master_tree_df.csv, and the stand-level results are merged into master_fuel_df.csv.
 
 ![Figure 4](images/fig_trees_chain.png)
 
@@ -631,7 +640,7 @@ Temesgen Model 7 is also implemented in the code and takes stand density (stems/
 
 ### 3.3.5 Crown geometry (CBH, DCBH, crown depth, and FSG)
 
-Crown base height (CBH, m) and dead crown base height (DCBH, m) are field-measured per tree; a live-tree CBH entered as 99 is treated as missing, and a note is added to the tree record. Crown depth (m) is the difference between total tree height (after the imputation in Section [3.3.4](#334-height-imputation-temesgen-model-2)) and CBH. Crown depth is defined only for live trees whose height exceeds CBH, and is missing otherwise. Stand-level CBH, DCBH, and crown depth are BA-weighted means (Section [3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)).
+Crown base height (CBH, m) and dead crown base height (DCBH, m) are field-measured per tree; a live-tree CBH entered as 99 is treated as missing, and a note is added to the tree record. Crown depth (m) is the difference between total tree height (after the imputation in Section [3.3.4](#334-height-imputation-temesgen-model-2)) and CBH. Crown depth is defined only for live trees whose height exceeds CBH, and is missing otherwise. Stand-level CBH, DCBH, and crown depth are weighted means: BA-weighted (mean_bawtd) or standard per-stem (mean), as set by the stand summary dictionary (Section [3.3.10](#3310-tree-weighting-and-stand-level-summaries)). The default output gives both for CBH and DCBH, and crown depth is averaged through stand CBD (Section [3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density)) or a custom crwn_dpth entry ([2.2.4.5](#2245-custom-attribute-sources)).
 
 Fuel strata gap (FSG) is the vertical distance between the top of the surface fuel bed and the base of the tree crown. FSG is computed at the individual tree level for live trees only. FSG is NaN for dead trees and for trees without a fuel bed height. For live trees the rules below are applied in the order listed, and a live tree that matches none of them (for example, CBH equal to DCBH, or a missing CBH or DCBH) receives an FSG of 0:
 
@@ -641,7 +650,7 @@ If DCBH \< CBH and (DCBH - fuel_bed_height) \> 0, FSG = DCBH - fuel_bed_height
 
 If fuel_bed_height \> CBH or fuel_bed_height \> DCBH, FSG = 0
 
-where fuel_bed_height is the surface fuel bed height (m) recorded with the tree record in the field data. Stand-level FSG is the BA-weighted mean of the tree-level FSG values that exist (Section [3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)), and is missing where no tree has a fuel bed height.
+where fuel_bed_height is the surface fuel bed height (m) recorded with the tree record in the field data. Stand-level FSG is the weighted mean of the tree-level FSG values that exist, BA-weighted (mean_bawtd) or per-stem (mean), and the default output gives both (Section [3.3.10](#3310-tree-weighting-and-stand-level-summaries)); it is missing where no tree has a fuel bed height.
 
 ### 3.3.6 Tree biomass: Canadian National Biomass Equations (CNBE)
 
@@ -703,7 +712,7 @@ Canopy bulk density (CBD) at the individual tree level is computed as CFL divide
 
 > **(6)** CBD_ha (kg/m³) = CFL_ha / crown_depth
 
-where crown_depth is the crown depth (m) defined in Section [3.3.5](#335-crown-geometry-cbh-dcbh-crown-depth-and-fsg). CFL is calculated for live trees with a valid DBH and height, and CBD for those that also have a crown depth above 0; all other trees have a value of 0. Stand-level CBD is the stand canopy fuel load (the sum of tree-level CFL for the summary subset) divided by the BA-weighted mean crown depth of the same trees that have a crown depth (see Sections [2.2.4](#224-metrics) and [3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)).
+where crown_depth is the crown depth (m) defined in Section [3.3.5](#335-crown-geometry-cbh-dcbh-crown-depth-and-fsg). CFL is calculated for live trees with a valid DBH and height, and CBD for those that also have a crown depth above 0; all other trees have a value of 0. Stand-level CBD is the stand canopy fuel load (the sum of tree-level CFL for the summary subset) divided by the mean crown depth of the trees that have a crown depth, averaged either per stem (metric mean) or weighted by BA (metric mean_bawtd), as given by Eq. 13 in Section [3.3.10](#3310-tree-weighting-and-stand-level-summaries) (see also Section [2.2.4](#224-metrics)). The load is summed over every tree of the subset, but only trees with a crown depth enter the mean crown depth, since a live tree can carry CFL and have no crown depth. Stand CBD is not computed from the stand height and CBH means. The default output gives both weightings, and conpyro_df.csv uses the BA-weighted one.
 
 ### 3.3.8 FOFEM tree attributes
 
@@ -735,23 +744,33 @@ For trees where bark char reached full height (crown fire condition), the crown_
 
 Using Thomas for both fire types keeps the intensity of a fully engulfed tree above that of a surface fire for a tree of the same height. Byram's equation grows faster with flame length than Thomas or Butler (exponent 1/0.46 against 3/2), so selecting Byram overestimates surface fire intensity relative to crown fire intensity. A tree charred to roughly 35 to 60 percent of its height or more (for trees about 5 to 30 m tall; the share falls as trees get taller) can then receive a higher intensity than a fully engulfed tree. All trees charred to full height are treated as active crown fire. Passive or intermittent crowning, for which Tymstra et al. \[13\] keep Byram's flame length equation, is not distinguished. Two of these choices are modelling assumptions: a char height reaching the top of the tree is taken to mean active crown fire, and the 2.5 times rule, which Tymstra et al. \[13\] state for the stand height, is applied to each tree's own height. Neither has been validated against measured fire intensity, so char-derived intensities of fully charred trees are estimates, not measurements.
 
-Stand-level flame length and fire line intensity are BA-weighted means of tree-level values (Section [3.3.10](#3310-basal-area-weighting-and-stand-level-summaries)).
+Stand-level flame length and fire line intensity are weighted means of tree-level values, BA-weighted by default (Section [3.3.10](#3310-tree-weighting-and-stand-level-summaries)).
 
 ![Figure 5](images/fig_burned_plots.png)
 
 **Figure 5.** Estimated flame length and fireline intensity for the ten burned plots of the example dataset. Values are back-calculated from measured bark char height, independent of any weather-driven fire behaviour model.
 
-### 3.3.10 Basal-area weighting and stand-level summaries
+### 3.3.10 Tree weighting and stand-level summaries
 
-Before aggregation, each tree attribute that is averaged at the stand level (height, CBH, DCBH, FSG, crown depth, flame length, and fire line intensity) is multiplied by the tree's per-hectare basal area, giving a basal-area-weighted tree value. These weighted values are summed over the trees in each summary subset to give the stand-level results. The subsets and metrics (sum, mean, minimum, or maximum) are set by the stand summary dictionary (Section [2.2](#22-stand-summary-dictionary)).
+> **Breaking change in 0.6.0: stand means.** The _mean columns of CBH, DCBH, and FSG keep their names but are now standard (per-stem) means, and the basal-area-weighted values are in the _mean_bawtd columns. The _mean columns of height, flame length, and fire line intensity, and the unsuffixed canopy bulk density columns, no longer exist in the default output; their values are in the _mean_bawtd columns. See the [migration table](RELEASE_NOTES.md#migration-table-for-stand-means) and [2.2.4](#224-metrics).
+
+Each tree attribute that is averaged at the stand level (height, CBH, DCBH, FSG, crown depth, flame length, and fire line intensity; the weighted attributes) can be averaged with two tree weights. The standard mean (metric mean) weights each tree by its density, the number of trees per hectare that it represents, so every stem counts once. The basal-area-weighted mean (metric mean_bawtd) weights each tree by its per-hectare basal area, so larger-diameter trees contribute proportionally more. The default output gives the BA-weighted mean of every weighted attribute and adds the standard mean for CBH, DCBH, and FSG; either mean can be requested for any weighted attribute, and one entry can request both. For BA weighting, each tree value is first multiplied by the tree's per-hectare basal area (the tree\_\<att\>\_wtd columns of 3_Trees/tree_plot_2.csv). The density products of the standard mean are formed only while averaging and are not stored, so the tree tables keep their columns. The subsets and metrics (sum, mean, mean_bawtd, minimum, or maximum) are set by the stand summary dictionary (Section [2.2](#22-stand-summary-dictionary)).
 
 Stand-level summation variables (density, basal area, biomass) are computed as simple sums of the per-tree per-hectare values across all trees in the relevant subset within a plot.
 
-Stand-level mean variables (height, CBH, DCBH, FSG, crown depth, flame length, fire intensity) are computed as basal-area-weighted means, so that larger-diameter trees contribute proportionally to the stand average (Eq. 11):
+Stand-level mean variables (height, CBH, DCBH, FSG, crown depth, flame length, fire intensity) are computed as the standard mean (Eq. 11) or the BA-weighted mean (Eq. 12):
 
-> **(11)** stand_att_mean = sum(tree_att \* tree_BA_ha) / sum(tree_BA_ha)
+> **(11)** stand_att_mean = sum(tree_att \* tree_dens_ha) / sum(tree_dens_ha)
 
-where tree_att is the individual tree attribute value and tree_BA_ha is the per-hectare basal area of that tree (m²/ha). The denominator is the summed basal area of the trees in the summary subset that have a value for the attribute, so a tree with a missing value (for example, a dead tree with no CBH) does not dilute the mean, and a plot where no tree has a value gets a missing mean. Arithmetic means are not used for any of these attributes. The minimum and maximum metrics use the unweighted per-tree values, and canopy bulk density follows the separate path described in Section [3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density).
+> **(12)** stand_att_mean_bawtd = sum(tree_att \* tree_BA_ha) / sum(tree_BA_ha)
+
+where tree_att is the individual tree attribute value, tree_dens_ha is the density of that tree (trees/ha), and tree_BA_ha is its per-hectare basal area (m²/ha). Each sum runs over the trees of the summary subset (and size class) that have a value for the attribute, so a tree with a missing value (for example, a dead tree with no CBH) does not dilute either mean, and a plot where no tree has a value, or whose weights sum to zero, gets a missing mean. A retained dead stem whose weighted product is missing makes the value of its plot missing for that summary, as it does for sums. For a tree with a valid DBH, BA/ha equals density × π (DBH / 200)², so both weights select the same trees and only their relative influence differs. For example, a 20 m tree of 20 cm DBH at 25 trees/ha and a 10 m tree of 10 cm DBH at 100 trees/ha have the same BA/ha (about 0.785 m²/ha), so the BA-weighted mean height is (20 + 10) / 2 = 15 m while the standard mean is (20 × 25 + 10 × 100) / 125 = 12 m. Means over tree records without a weight are not used. The minimum and maximum metrics use the unweighted per-tree values.
+
+Canopy bulk density follows a separate path (Section [3.3.7](#337-crown-fuels-canopy-fuel-load-and-canopy-bulk-density)). The stand value is the summed canopy fuel load divided by the mean crown depth of the trees that have a crown depth, with the weight w equal to tree_dens_ha for the metric mean and to tree_BA_ha for mean_bawtd (Eq. 13):
+
+> **(13)** stand_CBD = sum(tree_CFL_ha) / \[sum(tree_crown_depth \* w) / sum(w)\]
+
+where the first sum runs over every tree of the subset and the sums of the mean crown depth run over the trees with a crown depth. For example, two trees with crown depths of 4 and 8 m, densities of 100 and 25 trees/ha, equal BA/ha, and CFL of 0.1 and 0.2 kg/m², plus a third tree with no crown depth and a CFL of 0.3 kg/m², give a standard mean crown depth of 4.8 m and a BA-weighted one of 6 m, so CBD is 0.125 kg/m³ (mean) and 0.100 kg/m³ (mean_bawtd).
 
 ### 3.3.11 Stand composition
 
@@ -771,9 +790,9 @@ Stand species composition is recorded as a formatted string of species code and 
 
 Canopy cover outputs are produced by the canopy_cover component (form folder 4_Canopy_Cover). Canopy cover is estimated using a line-intercept method along two perpendicular transects per plot. Points are recorded at 2 m intervals from 2 m to 30 m along each transect (15 points per transect), classified as conifer (cnfr), broadleaf (brdlf), mixed canopy (cnfr_brdlf), or excluded (exclude); any other value is treated as no canopy (open sky). Excluded points (e.g., obstructed by equipment) are removed from the denominator, and a transect with all 15 points excluded has missing cover. The inputs are the plot table (survey_0.csv) and the transect table (canopy_cover_1.csv), which holds one record per transect with the transect number (1 or 2) and the 15 point codes. The outputs are the plot-level cc, cc_cnfr, and cc_brdlf (Table 28), as percentages.
 
-For each transect, total canopy cover CC is given by Eq. 12, where cnfr, brdlf, and cnfr_brdlf are the numbers of points coded conifer, broadleaf, and mixed on the transect, and n_excluded is the number of points coded exclude:
+For each transect, total canopy cover CC is given by Eq. 14, where cnfr, brdlf, and cnfr_brdlf are the numbers of points coded conifer, broadleaf, and mixed on the transect, and n_excluded is the number of points coded exclude:
 
-> **(12)** CC (%) = 100 \* (cnfr + brdlf + cnfr_brdlf) / (15 - n_excluded)
+> **(14)** CC (%) = 100 \* (cnfr + brdlf + cnfr_brdlf) / (15 - n_excluded)
 
 Conifer cover counts the points coded conifer or mixed, and broadleaf cover counts the points coded broadleaf or mixed, so a mixed point contributes to both and the two values can sum to more than total cover. The plot-level value is the mean of the usable records for transects 1 and 2. A plot with only one usable transect keeps that transect's measured cover. A transect that was not recorded, or whose points were all excluded, receives no weight and is not counted as zero cover, whereas a recorded cover of 0 counts as 0. When a transect has more than one eligible record, each record has the same weight, because duplicates are not removed. A plot with no usable record has missing canopy cover. The canopy cover variables are listed in Table 28.
 
@@ -795,23 +814,23 @@ If no source has composition rows and a plot has positive duff depth, litter dep
 
 ### 3.5.1 Slope correction
 
-Transect length is corrected for slope before computing fuel loads. Slope is recorded for each transect, in degrees or percent. A slope in degrees is first converted to percent (Eq. 13), and each transect then has its own correction factor (Eq. 14):
+Transect length is corrected for slope before computing fuel loads. Slope is recorded for each transect, in degrees or percent. A slope in degrees is first converted to percent (Eq. 15), and each transect then has its own correction factor (Eq. 16):
 
-> **(13)** slope_pct = 100 \* tan(slope_deg \* pi / 180)
+> **(15)** slope_pct = 100 \* tan(slope_deg \* pi / 180)
 >
-> **(14)** C_s = sqrt(1 + (slope_pct / 100)^2)
+> **(16)** C_s = sqrt(1 + (slope_pct / 100)^2)
 
 where slope_deg is the slope in degrees (a slope recorded in percent is used as it is), slope_pct is the transect slope in percent, and C_s is the slope correction factor. C_s is the exact ratio of the slope distance to its horizontal projection, 1 / cos(alpha) = sqrt(1 + tan^2(alpha)), where tan(alpha) = slope_pct / 100; for example, C_s is 1.41 on a 100 percent slope. The corrected length of each transect is L_c = L / C_s, where L is the nominal transect length (m), and the corrected lengths of the transects are summed. The plot-level slope factor is the total nominal length (the number of transects times the 4 m reference length) divided by the sum of the corrected 4 m lengths, and the total transect length of each size class is divided by this plot-level factor.
 
 ### 3.5.2 Planar intercept method: volume and mass
 
-Woody debris volume per hectare is computed for each piece using the Van Wagner \[19,20\] estimator (Eq. 15):
+Woody debris volume per hectare is computed for each piece using the Van Wagner \[19,20\] estimator (Eq. 17):
 
-> **(15)** V (m³/ha) = (pi^2 / (8 \* L_c)) \* d^2
+> **(17)** V (m³/ha) = (pi^2 / (8 \* L_c)) \* d^2
 
-where L_c is the slope-corrected transect length (m) and d is piece diameter (cm). Mass per unit area is then given by Eq. 16:
+where L_c is the slope-corrected transect length (m) and d is piece diameter (cm). Mass per unit area is then given by Eq. 18:
 
-> **(16)** M (kg/m²) = SG \* V / 10
+> **(18)** M (kg/m²) = SG \* V / 10
 
 where SG is the specific gravity of the piece (dimensionless; Section [3.5.5](#355-species-specific-specific-gravity)), V is in m³/ha, and the division by 10 converts from t/ha to kg/m². Volume and mass are summed across all pieces within each diameter class and woody debris protocol (Section [2.3.2](#232-woody-debris-class-protocols)) to produce plot-level fuel loads. For the tallied finest size class, the same estimator is applied to the tallied count (plus any individually measured pieces in that class), using the quadratic mean diameter of that class (Section [3.5.3](#353-quadratic-mean-diameter-van-wagner-method-and-delisle--woodard-fallback)) and the slope-corrected length of the tallied segments (4 m per transect by default, summed over the transects). The slope correction enters only through L_c, so the mass of tallied pieces, including the optional measured-versus-tallied comparison masses ([2.3.3](#233-measure_vs_tally_qmd_comparison-option)), is not corrected for slope a second time.
 
@@ -819,13 +838,13 @@ where SG is the specific gravity of the piece (dimensionless; Section [3.5.5](#3
 
 For tallied pieces (counts rather than individual measurements), the QMD of the tallied size class is required to apply the Van Wagner volume estimator. QMD is estimated from the distribution of adjusted piece frequencies across diameter classes, which combines the measured and tallied counts and is scaled by transect length and class width, using the Van Wagner \[19,20\] log-linear regression method:
 
-The slope b of the log-adjusted frequency vs. log mid-class diameter relationship is estimated by linear regression across the available diameter classes. QMD for each class is then given by Eq. 17:
+The slope b of the log-adjusted frequency vs. log mid-class diameter relationship is estimated by linear regression across the available diameter classes. QMD for each class is then given by Eq. 19:
 
-> **(17)** QMD = sqrt( ((b+1)(D_u^(b+3) - D_l^(b+3))) / ((b+3)(D_u^(b+1) - D_l^(b+1))) )
+> **(19)** QMD = sqrt( ((b+1)(D_u^(b+3) - D_l^(b+3))) / ((b+3)(D_u^(b+1) - D_l^(b+1))) )
 
-where D_u and D_l are the upper and lower diameter bounds of the class (cm) and b is the regression slope. For the first class, D_l is fixed at 0.1 cm, and a fitted slope of exactly -1 or -3 is increased by 0.01 to avoid division by zero. When insufficient tally data are available to fit the regression (fewer than two diameter classes with non-zero counts), QMD falls back to the Delisle and Woodard \[21\] polynomial approximation (Eq. 18):
+where D_u and D_l are the upper and lower diameter bounds of the class (cm) and b is the regression slope. For the first class, D_l is fixed at 0.1 cm, and a fitted slope of exactly -1 or -3 is increased by 0.01 to avoid division by zero. When insufficient tally data are available to fit the regression (fewer than two diameter classes with non-zero counts), QMD falls back to the Delisle and Woodard \[21\] polynomial approximation (Eq. 20):
 
-> **(18)** QMD (cm) = 0.0537 \* x^2 + 0.4583 \* x + 0.0977
+> **(20)** QMD (cm) = 0.0537 \* x^2 + 0.4583 \* x + 0.0977
 
 where x is the upper diameter bound of the class (cm). The Delisle and Woodard polynomial was fit to typical Canadian fuel size class values and is calibrated for classes between approximately 0.5 and 7 cm. For the standard class bounds of 0.5, 1, 3, 5, and 7 cm, the fallback uses the tabulated Delisle and Woodard mean values (0.3155, 0.68975, 1.80575, 3.87075, and 5.8905 cm). For the bounds 0.635, 2, 2.5, 2.54, 4, 6, 7.5, and 7.62 cm it uses the polynomial, and any other bound returns no value. A class with a tallied count of 0 receives no QMD, so its tallied volume and mass are missing rather than 0. Only the QMD of the finest class enters the output mass; the QMD of the larger classes is used only for the measured-versus-tallied comparison columns (Section [2.3.3](#233-measure_vs_tally_qmd_comparison-option)).
 
@@ -833,9 +852,9 @@ The QMD helper fits only finite log-diameter/log-frequency pairs. A missing clas
 
 ### 3.5.4 Duff and litter
 
-Duff and litter fuel loads are computed from depth measurements and species-specific bulk density values. Depth (cm) is measured at two positions along each transect (the 75 and 225 positions recorded on the form, four positions for two transects) and averaged, ignoring missing values. Bulk density (kg/m³) is the sum, over species, of the species-specific Duff_BD or Litter_BD value from tree_parameters.csv multiplied by the species percent composition; species missing from the table use the UNK values. Each plot uses the resolved composition source described in [3.5](#35-woody-debris): live and dead tree composition, measured woody debris composition along the transects (weighted by piece diameter), or manual entry. Fuel load is given by Eq. 19:
+Duff and litter fuel loads are computed from depth measurements and species-specific bulk density values. Depth (cm) is measured at two positions along each transect (the 75 and 225 positions recorded on the form, four positions for two transects) and averaged, ignoring missing values. Bulk density (kg/m³) is the sum, over species, of the species-specific Duff_BD or Litter_BD value from tree_parameters.csv multiplied by the species percent composition; species missing from the table use the UNK values. Each plot uses the resolved composition source described in [3.5](#35-woody-debris): live and dead tree composition, measured woody debris composition along the transects (weighted by piece diameter), or manual entry. Fuel load is given by Eq. 21:
 
-> **(19)** FFL (kg/m²) = BD (kg/m³) \* depth (cm) / 100
+> **(21)** FFL (kg/m²) = BD (kg/m³) \* depth (cm) / 100
 
 where /100 converts depth from cm to m. The fuel load is scaled by pc_flammable / 100 ([3.2.2](#322-surface-vegetation-output-variables)) to exclude non-flammable ground cover, and a plot without a pc_flammable value is treated as 100 percent flammable. FOFEM uses the resulting loading and the measured depth, not the bulk density. The duff and litter output variables are listed in Table 29.
 
@@ -1117,9 +1136,9 @@ error report instead of failing during concatenation.
 
 ### 4.2.1 Surface fuel consumption and FBP fuel types
 
-Only the CFIS crown fire initiation model (cfo_model 10) uses the FBP fuel type, in its surface fuel consumption. The fbp_fuel_type column of conpyro_df.csv is empty until the optional process_fbp_fuel_type() function (module tools.fbp_fuel_type) fills it with the fuel type of each plot, using the British Columbia Wildfire Fuel Typing algorithm \[24,25\]. ConPyro receives the fuel types only when every plot of the same weather date and time has one. Otherwise CFIS calculates surface fuel consumption without a fuel type, like the other crown fire initiation models, which estimate forest floor consumption from the forest floor load and the Buildup Index with the equation of de Groot et al. \[26\] (Eq. 20):
+Only the CFIS crown fire initiation model (cfo_model 10) uses the FBP fuel type, in its surface fuel consumption. The fbp_fuel_type column of conpyro_df.csv is empty until the optional process_fbp_fuel_type() function (module tools.fbp_fuel_type) fills it with the fuel type of each plot, using the British Columbia Wildfire Fuel Typing algorithm \[24,25\]. ConPyro receives the fuel types only when every plot of the same weather date and time has one. Otherwise CFIS calculates surface fuel consumption without a fuel type, like the other crown fire initiation models, which estimate forest floor consumption from the forest floor load and the Buildup Index with the equation of de Groot et al. \[26\] (Eq. 22):
 
-> **(20)** FFC = 0.156 \* FFL + 0.015 \* BUI - 0.176
+> **(22)** FFC = 0.156 \* FFL + 0.015 \* BUI - 0.176
 
 where FFC is the forest floor consumption (kg/m²), FFL is the forest floor load (the sum of the litter and duff loads, kg/m²), and BUI is the Buildup Index. FFC is not allowed to exceed FFL. When CFIS runs and a plot has no fuel type, run_conpyro() records a warning for the plot in the ConPyro Fire Behavior column of run_conpyro_errors.csv. A plot that has a fuel type but shares its weather date and time with a plot that has none is also recorded, because its fuel type is not used either. Neither case changes the calculation or stops the run.
 

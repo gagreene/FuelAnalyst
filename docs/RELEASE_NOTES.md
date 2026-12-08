@@ -1,36 +1,92 @@
 # Release notes
 
-## Unreleased
-
-### Documentation
-
-- **Citations match the paper.** ConPyro is cited as Perrakis et al. (2023, 2026) instead of the 2020 conference paper, and the Canadian Forest Fire Behaviour Prediction (FBP) System as Forestry Canada Fire Danger Group (1992) and Wotton et al. (2009), in the README, the technical reference, and the tutorial; the technical reference references are renumbered (26 entries), and two entries are corrected (CFIS page S133, Thomas DOI). The tutorial cites the FOFEM 6.9.4 user guide (Lutes 2026) and says FBP instead of CFFBPS.
-- **Citation metadata.** `CITATION.cff` adds Simon Fraser University to the affiliation of Perrakis, as in the paper; the Zenodo record is updated at the next release.
-- **Technical reference wording.** Equation introductions are complete sentences, sentences no longer start with a function or variable name, unit exponents (m², m³, kg/m², kg/m³) and R² are superscripts, and the `fbp_fuel_type` description reads "FBP fuel type".
-
 ## 0.6.0
 
-This is a minor release: fireline intensity from bark char height is recalculated, several calculations and classifications are corrected, and the orchestrator modules are renamed so the package root imports the functions. Results of burned plots, and some stand canopy bulk density columns, change and are not comparable with 0.5.x. Review the steps below before reusing existing scripts, configurations, or results.
+This is a minor release: fireline intensity from bark char height is recalculated, several calculations and classifications are corrected, and the orchestrator modules are renamed so the package root imports the functions. Results of burned plots and some stand canopy bulk density columns change, and the stand mean columns are renamed (the metric `mean` is now the per-stem mean and `mean_bawtd` the basal-area-weighted mean), so results are not comparable with 0.5.x without the steps below. Review the steps below before reusing existing scripts, configurations, or results.
 
 ### Breaking changes and action needed
 
+- **Rename or re-point stand mean columns.** In stand summaries, the metric `mean` is now the standard (per-stem) mean, weighted by tree density (trees per hectare), and the basal-area-weighted mean has the new name `mean_bawtd`. In the default `master_fuel_df.csv` (652 to 733 columns) and the Trees parent export `3_Trees/survey_0.csv` (504 to 585 columns), the 110 basal-area-weighted series keep their values under new `_mean_bawtd` names (the 101 former `*_mean` columns and the 9 unsuffixed `stand_cbd_kgpm3_*` columns). **72 names keep their spelling but change meaning:** the `stand_cbh_*_mean` (18), `stand_dcbh_*_mean` (27), and `stand_fsg_*_mean` (27) columns now hold per-stem means, so a script that reads them gets different numbers without any error. The other 29 former `*_mean` names (height 27, flame length 1, fireline intensity 1) and the 9 unsuffixed canopy bulk density names no longer exist, and 9 new per-stem `stand_cbd_kgpm3_*_mean` columns are added. Read the `_mean_bawtd` columns to reproduce the weighting convention of 0.5.x. Exact value parity holds against revision `3ec90d7dcba7c74fa9d82850c7b3ec747462b482` (the commit before the weighting change); this release also changes burned-plot fire metrics and canopy bulk density relative to 0.5.x (see the corrections below), so values compared directly with 0.5.x outputs can differ for those reasons. The [migration table](#migration-table-for-stand-means) lists every column.
+- **Change `['mean']` to `['mean_bawtd']` in stand summary and ConPyro configurations.** A copied 0.5.x `metrics: ['mean']` now selects per-stem weighting behind the same column header. A request for `mean` alone cannot be told apart from an intentional per-stem request, so no warning is issued. Substitute `mean_bawtd` in ordinary weighted-source lists (keeping any requested `min` and `max`), and in the six fixed-name ConPyro height, canopy base height, and fuel strata gap entries (`conpyro_ht_ovrstry_live`, `conpyro_ht_midstry_live`, `conpyro_ht_midstry_dead`, `conpyro_cbh_ovrstry`, `conpyro_cbh_midstry`, `conpyro_fsg`), whose values feed ConPyro under an unchanged column name. A cached or copied configuration dictionary can therefore change model inputs silently; see the example in the [migration table](#migration-table-for-stand-means). The shipped defaults request `mean_bawtd` for these entries, so `conpyro_df.csv` is unchanged.
+- **Canopy bulk density metrics.** Entries for `cbd` now accept `mean` and `mean_bawtd` (the weighting of the mean crown depth that divides the canopy fuel load) and write the metric as a suffix. An empty, `None`, or omitted `metrics` (the 0.5.x convention) is read as `['mean_bawtd']` without a warning, so a legacy configuration keeps its values under the new `_mean_bawtd` names. A nonempty request with no valid metric (for example `['sum']`) is replaced with `['mean_bawtd']` and a `fixed_metrics_overridden` warning. The two ConPyro entries (`conpyro_cbd_ovrstry`, `conpyro_cbd_midstry`) accept exactly one of the two metrics and default to `mean_bawtd`.
+- **Custom attribute sources no longer return a sum for `mean`.** The two means are defined for the seven weighted attributes (`ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity`, directly or through `att_source`) and for `cbd`. A request for `mean` or `mean_bawtd` on any other source (for example `att_source: 'dbh'`) is skipped with one `unsupported_stand_metric` warning and the entry keeps its other metrics (`['max', 'mean']` gives `max` only). In 0.5.x, `mean` on such a source returned the sum, so an entry that relied on it loses that column. A fixed-name entry (`override_field_name` true) that needs a mean its source cannot supply stops the run with a `model_field_metric_unsupported` error.
 - **Recompute results of burned plots.** Char-derived flame length and fireline intensity change for every burned plot (Thomas by default, and 2.5 times tree height for fully charred trees). Passing `surface_fire_intensity_model='Byram'` restores the previous surface equation only; fully charred trees use the new flame length with either option.
-- **Recompute stand canopy bulk density.** `stand_cbd_kgpm3_*` columns for groups that include trees without a crown depth (for example conifer, broadleaf, or total) drop; the live columns and `conpyro_df.csv` are unchanged.
+- **Recompute stand canopy bulk density.** The BA-weighted `stand_cbd_kgpm3_*_mean_bawtd` columns (the unsuffixed `stand_cbd_kgpm3_*` columns of 0.5.x) for groups that include trees without a crown depth (for example conifer, broadleaf, or total) drop; the live columns and `conpyro_df.csv` are unchanged.
 - **Update imports.** Import the functions from the package root (`from fuel_analyst import fuel_analyst, run_conpyro`), and use `fuel_analyst.pipeline` and `fuel_analyst.fire_models` for the default dictionaries. The old module paths still work with a `DeprecationWarning`, but `import fuel_analyst.fuel_analyst as m` and attribute chains through the package now give the function. Logging configuration that names the `fuel_analyst.run_conpyro` logger must use `fuel_analyst.fire_models`.
 - **Check stand summary configurations.** A `summary_permutation` other than `'all'`, `'exact'`, or `'combined'` now stops the run (`invalid_summary_permutation`) instead of being treated as `'all'`.
-- **Update error-report filters.** The issue codes `decayed_tree_not_modellable` and `decayed_tree_dbh_missing` are removed; `invalid_summary_permutation` is new.
+- **Update error-report filters.** The issue codes `decayed_tree_not_modellable` and `decayed_tree_dbh_missing` are removed; `invalid_summary_permutation`, `unsupported_stand_metric`, and `model_field_metric_unsupported` are new.
 - **Republish the Plants and Regen form** (version `2026.12.05`) so it shows the corrected labels of BEVU, CARO, and HYPE. Existing exports need no change, since they store species codes.
 - **Review FOFEM consumption inputs.** `CoverGroup` changes for sagebrush shrublands (now `Sagebrush`) and HE plots (now `GrassGroup`), and `FuelCategory` now ignores the case of `treatment_type`.
 
+### Migration table for stand means
+
+The table was generated from the real header diff of `master_fuel_df.csv` and `3_Trees/survey_0.csv` (the two files have identical rename, reuse, removal, and addition sets) for the example data with the default dictionaries and all writers on. The pre-change comparison revision is `3ec90d7dcba7c74fa9d82850c7b3ec747462b482`, the commit immediately before the weighting change; compare against it to separate the weighting change from the other changes of this release. Against that revision, `conpyro_df.csv`, the FOFEM input files, `fbp_prep_df.csv`, `tree_plot_2.csv`, `master_tree_df.csv`, and the error report are byte-identical, and every column outside the table is unchanged (exact text comparison).
+
+| Item | Count |
+|---|---|
+| Columns, `master_fuel_df.csv` | 652 to 733 |
+| Columns, `3_Trees/survey_0.csv` | 504 to 585 |
+| BA-weighted series renamed (values unchanged) | 110 (101 former `*_mean`, 9 unsuffixed `stand_cbd_kgpm3_*`) |
+| Old names reused with a changed meaning (now per-stem means) | 72 |
+| Old names removed (no column of that name any more) | 29 + 9 = 38 |
+| New names in total | 119 (110 `*_mean_bawtd` successors, 9 new per-stem CBD ratios) |
+| Net change in columns | +81 |
+
+The `<subset>` part is the status, type, and DBH-class part of the name; it is empty for all trees (for example `stand_ht_m_mean`). For every row, the old BA-weighted values are in the new `_mean_bawtd` name, identical as text.
+
+| Attribute (names) | Old name (BA-weighted) | New name, same values | What the old name now holds | Default now requests |
+|---|---|---|---|---|
+| tree height `ht` (27) | `stand_ht_m_<subset>_mean` | `stand_ht_m_<subset>_mean_bawtd` | removed (no column of this name) | `mean_bawtd` (standard `mean` on request) |
+| crown base height `cbh` (18) | `stand_cbh_m_<subset>_mean` | `stand_cbh_m_<subset>_mean_bawtd` | **per-stem mean: same name, different numbers** | `mean_bawtd` and `mean` |
+| dead crown base height `dcbh` (27) | `stand_dcbh_m_<subset>_mean` | `stand_dcbh_m_<subset>_mean_bawtd` | **per-stem mean: same name, different numbers** | `mean_bawtd` and `mean` |
+| fuel strata gap `fsg` (27) | `stand_fsg_m_<subset>_mean` | `stand_fsg_m_<subset>_mean_bawtd` | **per-stem mean: same name, different numbers** | `mean_bawtd` and `mean` |
+| flame length `flame_length` (1) | `stand_flame_length_m_mean` | `stand_flame_length_m_mean_bawtd` | removed (no column of this name) | `mean_bawtd` (standard `mean` on request) |
+| fireline intensity `fire_intensity` (1) | `stand_fire_intensity_kWpm_mean` | `stand_fire_intensity_kWpm_mean_bawtd` | removed (no column of this name) | `mean_bawtd` (standard `mean` on request) |
+| canopy bulk density `cbd` (9) | `stand_cbd_kgpm3_<subset>` (no metric suffix) | `stand_cbd_kgpm3_<subset>_mean_bawtd` | removed (no column of this name); the new `stand_cbd_kgpm3_<subset>_mean` is a new column (CFL divided by the per-stem mean crown depth) | `mean_bawtd` and `mean` |
+
+The `<subset>` values of each attribute (all with the DBH variants none, `_dbh0-5`, and `_dbh5plus`):
+
+- `ht`, `dcbh`, `fsg` (27 each): all trees, `live`, `dead`, `conifer`, `broadleaf`, `live_conifer`, `live_broadleaf`, `dead_conifer`, and `dead_broadleaf`.
+- `cbh` (18): all trees, `live`, `conifer`, `broadleaf`, `live_conifer`, and `live_broadleaf`.
+- `cbd` (9): `live`, `conifer`, and `live_conifer`.
+- `flame_length`, `fire_intensity` (1 each): all trees, with no class.
+
+The 72 silent names:
+
+| Attribute | Names | Old meaning | New meaning |
+|---|---|---|---|
+| `cbh` | 18 (`stand_cbh_m_<subset>_mean`) | basal-area-weighted mean | standard per-stem mean (weighted by trees per hectare); the old values are in `_mean_bawtd` |
+| `dcbh` | 27 (`stand_dcbh_m_<subset>_mean`) | basal-area-weighted mean | standard per-stem mean; the old values are in `_mean_bawtd` |
+| `fsg` | 27 (`stand_fsg_m_<subset>_mean`) | basal-area-weighted mean | standard per-stem mean; the old values are in `_mean_bawtd` |
+
+The 38 removed names are the 27 `stand_ht_*_mean`, `stand_flame_length_m_mean`, `stand_fire_intensity_kWpm_mean`, and the 9 unsuffixed `stand_cbd_kgpm3_<subset>` columns, each replaced by its `_mean_bawtd` name with the same values (the standard mean of height, flame length, and fireline intensity is not produced by default; request `mean`). The 119 new names are the 110 `_mean_bawtd` successors and the 9 `stand_cbd_kgpm3_<subset>_mean` ratios. A `_mean_bawtd` suffix filter selects all 110 basal-area-based outputs, and a `_mean` suffix filter now selects 81 per-stem fields (the 72 reused names and the 9 CBD ratios).
+
+To restore BA weighting in a configuration copied from 0.5.x, replace `mean` with `mean_bawtd` in each weighted entry, including the six fixed-name ConPyro entries:
+
+```python
+from copy import deepcopy
+
+from fuel_analyst.pipeline import default_conpyro_dict
+
+conpyro_config = deepcopy(default_conpyro_dict)
+for name in (
+        'conpyro_ht_ovrstry_live', 'conpyro_ht_midstry_live', 'conpyro_ht_midstry_dead',
+        'conpyro_cbh_ovrstry', 'conpyro_cbh_midstry', 'conpyro_fsg',
+):
+    # 0.5.x: ['mean'] (BA-weighted); 0.6.0: ['mean'] is the per-stem mean
+    conpyro_config['stand_attributes'][name]['metrics'] = ['mean_bawtd']
+```
+
 ### Changes
 
+- **Stand means: standard (per-stem) and basal-area-weighted.** The metric `mean` is the standard mean, weighted by tree density (trees per hectare, so every stem counts once), and `mean_bawtd` is the basal-area-weighted mean that `mean` was in 0.5.x. Either can be requested for every weighted attribute (`ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity`), and one entry can request both; `min` and `max` stay unweighted extremes of the raw tree values. Basal-area-weighted values stay the default result: the default dictionary requests `mean_bawtd` for every weighted attribute and adds `mean` for `cbh`, `dcbh`, `fsg`, and `cbd`, and the six ConPyro height, canopy base height, and fuel strata gap entries and the two ConPyro `cbd` entries each take exactly one metric and default to `mean_bawtd`, so `conpyro_df.csv` is unchanged. Canopy bulk density is the summed canopy fuel load divided by the mean crown depth (height minus crown base height, live trees whose height exceeds the base) of the trees that have one, averaged with the weighting the metric names; it is not built from the stand height and crown base height means. Both means use only the trees that have a value, and an empty group gives a missing value. The standard mean multiplies each value by `tree_dens_ha` only while averaging and never stores the products, so `tree_plot_2.csv` and `master_tree_df.csv` keep their columns. The metric rules moved to the new `components/stand_summary_metrics.py`, shared by the pipeline and the Trees component, so direct `process_trees()` calls are normalized like full runs. Two issue codes are new: `unsupported_stand_metric` (a warning) and `model_field_metric_unsupported` (an error). The option comments in the default dictionaries are corrected. Documentation: README (Stand mean weighting), Technical Reference (2.2.4, 2.4.1, 3.3.7, 3.3.10, with Eq. 11 to 13; later equations are renumbered 14 to 22), and CODEBASE.
 - **`from fuel_analyst import fuel_analyst, run_conpyro` now returns the functions.** The orchestrator modules are renamed: `fuel_analyst/fuel_analyst.py` is now `fuel_analyst/pipeline.py` and `fuel_analyst/run_conpyro.py` is now `fuel_analyst/fire_models.py`. A module named like the package and its function made the package-root import return the module instead of the function (`TypeError: 'module' object is not callable`). The old module paths still work: `from fuel_analyst.fuel_analyst import default_conpyro_dict` keeps working with a `DeprecationWarning` and gives the same objects as the new module, and `python -m fuel_analyst.fuel_analyst` still runs the example. String targets such as `mock.patch('fuel_analyst.fuel_analyst.<name>')` import the old module path, so they still reach the new module. Only access through the package attribute changes: `import fuel_analyst.fuel_analyst as m` and `fuel_analyst.fuel_analyst.<name>` written as an attribute chain now give the function, so use `fuel_analyst.pipeline` and `fuel_analyst.fire_models` for module-level access. Log records from the fire-model runner now come from the `fuel_analyst.fire_models` logger (the report column is still ConPyro Fire Behavior).
 - **Fireline intensity from char height now uses Thomas for surface and crown fire, with a flame length of 2.5 times height for fully charred trees.** `stand_fire_intensity_kWpm_*` and `stand_flame_length_m_*` (and `tree_flame_length` and `tree_fire_intensity` in the per-form `3_Trees/tree_plot_2.csv` output) change on burned plots, so values from earlier releases are not comparable.
   - The surface equation now defaults to Thomas (1963). `fuel_analyst(surface_fire_intensity_model=...)` takes `'Thomas'` (the new default, so the argument is now optional) or `'Byram'`. Thomas gives lower intensities than Byram for flames longer than about 0.8 m (char above about 0.46 m), about 70 percent lower at a 5 m flame and 90 percent lower at 30 m.
   - Trees charred to their full height (a field entry of 444, or equal to the tree's height) are treated as fully engulfed. Their flame length is 2.5 times the tree's own height (Tymstra et al. 2010; Alexander and Cruz 2011) instead of 1.8 times the char height. Their intensity is set by a new `crown_fire_intensity_model` option, which takes `'Thomas'` (the default, on the full flame length) or `'Butler'` (Butler et al. 2004, on the 1.5 times height above the canopy that its definition uses). The previous release applied Butler to the full flame length from the ground.
   - With Thomas on both sides, the intensity of a fully charred tree is always above that of a surface tree of the same height. Byram grows faster with flame length (exponent 1/0.46) than Thomas or Butler (3/2), so `'Byram'` overestimates surface intensity relative to crown intensity. A tree charred to roughly 35 to 60 percent of its height or more can then receive a higher intensity than a fully charred tree. The previous default (Byram surface, Butler crown on the full flame length) had this inconsistency.
   - All trees charred to full height are treated as active crown fire, and passive or intermittent crowning is not distinguished. Treating full-height char as active crown fire, and applying the 2.5 times rule (stated for stand height) to each tree's own height, are modelling assumptions that have not been validated against measured fire intensity. To keep the previous surface equation, pass `surface_fire_intensity_model='Byram'`.
-- **Stand canopy bulk density uses only trees with a crown depth.** The BA-weighted mean crown depth that divides the stand canopy fuel load now ignores the basal area of trees without a crown depth, like every other stand mean since 0.1.1. Where such trees are in the summary group (dead trees in a conifer or broadleaf group, or a live tree with a CBH of 99), stand CBD was too high and now drops. On the example data the `stand_cbd_kgpm3_conifer` columns drop on 7 of 20 plots (for example P10 from 0.165 to 0.111 kg/m3, P18 from 0.061 to 0.024 kg/m3); the live and live conifer columns, and `conpyro_df.csv`, are unchanged.
+- **Stand canopy bulk density uses only trees with a crown depth.** The BA-weighted mean crown depth that divides the stand canopy fuel load (the `stand_cbd_kgpm3_*_mean_bawtd` columns) now ignores the basal area of trees without a crown depth, like every other stand mean since 0.1.1. Where such trees are in the summary group (dead trees in a conifer or broadleaf group, or a live tree with a CBH of 99), stand CBD was too high and now drops. On the example data the `stand_cbd_kgpm3_conifer_mean_bawtd` columns (formerly `stand_cbd_kgpm3_conifer`, compared with 0.5.x) drop on 7 of 20 plots (for example P10 from 0.165 to 0.111 kg/m3, P18 from 0.061 to 0.024 kg/m3); the live and live conifer `_mean_bawtd` columns, and `conpyro_df.csv`, are unchanged. This earlier correction differs from the weighting change above, which keeps these BA-weighted values and is compared with revision `3ec90d7dcba7c74fa9d82850c7b3ec747462b482`.
 - **FOFEM sagebrush shrub group.** `fofem_shrub_group` (and so the FOFEM `CoverGroup`) now recognizes ARFR and ARTR by their species codes. It compared their PhotoLoad series code (VASC), so shrubland plots dominated by sagebrush were always `ShrubGroup` and are now `Sagebrush`.
 - **FOFEM `CoverGroup` for mixed herbaceous plots.** Plots whose dominant substrate is HE (herbs and grasses with neither dominant) now get `GrassGroup`, like HF and HG plots, instead of an empty value.
 - **FOFEM `FuelCategory` ignores case.** The consumption file's `FuelCategory` now matches `treatment_type` ignoring case and surrounding spaces, like the burned-plot test, so a value such as `Burned` gives `Natural` instead of `Piles`.
@@ -40,6 +96,13 @@ This is a minor release: fireline intensity from bark char height is recalculate
 - **Packaging and licence metadata.** The FOFEM 6.9.4 bundle's text files (README.txt, doc/LICENSE, fof_spp.csv, Emission_Factors.csv) are now stored with their upstream CRLF line endings, so they match the SHA-256 hashes in PROVENANCE.md in every checkout and in wheels built on Linux or macOS. `CITATION.cff` lists both licences (Apache-2.0 and MIT), `NOTICE.txt` names the two bundled components, and the notices in `licenses/` state which vendored code they cover.
 - **Development setup.** pytest no longer collects `tests/results` (`norecursedirs`), so a bare `pytest` works in a clone with local test output; `examples/results/` is ignored by Git; the unused `tests/utils` package is removed.
 - **Documentation.** The README, quick start, codebase notes, Technical Reference, tutorial, and test and contribution guides were checked against the code and corrected. The examples import `fuel_analyst` and `run_conpyro` from the package root.
+
+### Documentation
+
+- **Stand mean weighting.** The README, Technical Reference, and CODEBASE describe the standard and basal-area-weighted means, the canopy bulk density rule, the defaults, and the breaking change, and link to the migration table above.
+- **Citations match the paper.** ConPyro is cited as Perrakis et al. (2023, 2026) instead of the 2020 conference paper, and the Canadian Forest Fire Behaviour Prediction (FBP) System as Forestry Canada Fire Danger Group (1992) and Wotton et al. (2009), in the README, the technical reference, and the tutorial; the technical reference references are renumbered (26 entries), and two entries are corrected (CFIS page S133, Thomas DOI). The tutorial cites the FOFEM 6.9.4 user guide (Lutes 2026) and says FBP instead of CFFBPS.
+- **Citation metadata.** `CITATION.cff` adds Simon Fraser University to the affiliation of Perrakis, as in the paper; the Zenodo record is updated at the next release.
+- **Technical reference wording.** Equation introductions are complete sentences, sentences no longer start with a function or variable name, unit exponents (m², m³, kg/m², kg/m³) and R² are superscripts, and the `fbp_fuel_type` description reads "FBP fuel type".
 
 ## 0.5.2
 

@@ -26,16 +26,16 @@ def _entry(att_source: str, metrics) -> dict:
     return {'att_source': att_source, 'summary': ['live'], 'metrics': metrics, 'units': 'kgpm2'}
 
 
-def test_cbd_with_none_metrics_is_normalized_to_empty_list() -> None:
+def test_cbd_with_none_metrics_is_normalized_to_bawtd() -> None:
     params = {'cbd': {'att_source': 'cbd', 'summary': ['live'], 'metrics': None, 'units': 'kgpm3'}}
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
-    assert result['cbd']['metrics'] == []
+    assert result['cbd']['metrics'] == ['mean_bawtd']
 
 
 @pytest.mark.parametrize('name', _SINGLE_METRIC_ENTRIES)
-@pytest.mark.parametrize('choice', ['min', 'max', 'mean'])
+@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd'])
 def test_conpyro_single_metric_duplicates_collapse_to_the_choice(name: str, choice: str, caplog) -> None:
     params = {name: _entry('ht', [choice, choice, choice])}
 
@@ -52,7 +52,7 @@ def test_conpyro_single_metric_entries_fall_back_to_default(name: str, requested
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
-    assert result[name]['metrics'] == ['mean']
+    assert result[name]['metrics'] == ['mean_bawtd']
 
 
 def test_conpyro_single_metric_override_logs_one_warning(caplog) -> None:
@@ -66,7 +66,7 @@ def test_conpyro_single_metric_override_logs_one_warning(caplog) -> None:
 
 
 @pytest.mark.parametrize('name', _SINGLE_METRIC_ENTRIES)
-@pytest.mark.parametrize('choice', ['min', 'max', 'mean'])
+@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd'])
 def test_conpyro_single_metric_valid_choice_is_kept_silently(name: str, choice: str, caplog) -> None:
     params = {name: _entry('ht', [choice])}
 
@@ -128,7 +128,6 @@ def test_entry_without_metrics_key_is_forced() -> None:
     [
         ('dens', ['sum']), ('ba', ['sum']), ('cfl', ['sum']),
         ('foliage', ['sum']), ('branches', ['sum']), ('wood', ['sum']), ('bark', ['sum']),
-        ('cbd', []),
     ],
 )
 def test_fixed_attribute_metrics_are_forced(att_source: str, fixed: list[str]) -> None:
@@ -142,7 +141,6 @@ def test_fixed_attribute_metrics_are_forced(att_source: str, fixed: list[str]) -
 @pytest.mark.parametrize(('att_source', 'requested', 'fixed'), [
     ('dens', ['sum', 'sum'], ['sum']),
     ('cfl', ['sum', 'sum', 'sum'], ['sum']),
-    ('cbd', [], []),
 ])
 def test_fixed_entry_duplicates_collapse_without_a_warning(
         att_source: str, requested: list[str], fixed: list[str], caplog
@@ -291,7 +289,7 @@ def test_merged_conpyro_and_fofem_entries_are_enforced() -> None:
     result = _enforce_fixed_stand_summary_metrics(merged)
 
     assert result['conpyro_cfl_ovrstry']['metrics'] == ['sum']
-    assert result['conpyro_cbd_ovrstry']['metrics'] == []
+    assert result['conpyro_cbd_ovrstry']['metrics'] == ['mean_bawtd']
     assert result['branches_fofem']['metrics'] == ['sum']
 
 
@@ -312,7 +310,7 @@ def test_odd_metrics_values_do_not_raise_for_single_metric_entries(requested) ->
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
-    expected = ['max'] if requested == 'max' else ['min'] if requested == ('min',) else ['mean']
+    expected = {'mean': ['mean'], 'max': ['max'], ('min',): ['min']}.get(requested, ['mean_bawtd'])
     assert result['conpyro_fsg']['metrics'] == expected
 
 
@@ -344,10 +342,33 @@ def test_single_metric_rule_does_not_apply_to_stand_summary_entries() -> None:
     assert result['cbh'] is params['cbh']
 
 
+@pytest.mark.parametrize(('requested', 'expected'), [
+    ([], ['mean_bawtd']),
+    (['mean'], ['mean']),
+    (['mean_bawtd', 'mean'], ['mean_bawtd', 'mean']),
+    (['mean', 'mean_bawtd', 'mean'], ['mean', 'mean_bawtd']),
+])
+def test_cbd_metrics_accept_standard_and_ba_weighted_means(requested: list[str], expected: list[str]) -> None:
+    params = {'cbd': _entry('cbd', requested)}
+
+    result = _enforce_fixed_stand_summary_metrics(params)
+
+    assert result['cbd']['metrics'] == expected
+
+
+def test_cbd_invalid_ordinary_metrics_fall_back_to_ba_weighted_with_one_warning(caplog) -> None:
+    params = {'cbd': _entry('cbd', ['sum'])}
+
+    result = _enforce_fixed_stand_summary_metrics(params)
+
+    assert result['cbd']['metrics'] == ['mean_bawtd']
+    assert len([r for r in caplog.records if getattr(r, 'issue_code', None) == 'fixed_metrics_overridden']) == 1
+
+
 def test_weighted_attributes_are_not_restricted() -> None:
-    params = {'ht': _entry('ht', ['min', 'max', 'mean'])}
+    params = {'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd'])}
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
     assert result['ht'] is params['ht']
-    assert result['ht']['metrics'] == ['min', 'max', 'mean']
+    assert result['ht']['metrics'] == ['min', 'max', 'mean', 'mean_bawtd']

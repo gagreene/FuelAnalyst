@@ -196,7 +196,7 @@ def test_dead_tree_and_empty_observations_export_distinct_inventory(tmp_path, ca
                  'stand_dens_tpha_dead_dbh12.5plus_sum', 'stand_branches_kgpm2_dead_dbh0plus_sum'):
         assert retained_stand[name] == pytest.approx(ordinary_stand[name])
         assert empty_stand[name] == 0
-    assert pd.isna(empty_stand['stand_ht_m_dead_mean'])
+    assert pd.isna(empty_stand['stand_ht_m_dead_mean_bawtd'])
     control_tree = ordinary['master_tree_df'].set_index('unique_id').loc[dead_id]
     pd.testing.assert_series_equal(retained['master_tree_df'].set_index('unique_id').loc[dead_id], control_tree)
     assert control_tree.status == 'D' and control_tree.dens_ha == 25
