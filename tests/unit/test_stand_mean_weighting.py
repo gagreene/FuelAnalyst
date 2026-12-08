@@ -962,3 +962,37 @@ def test_a_one_shot_metrics_iterator_still_produces_its_columns() -> None:
 
     assert columns == ['stand_ht_m_max', 'stand_ht_m_mean']
     assert result.loc['p', 'stand_ht_m_mean'] == pytest.approx(16.0)
+
+
+class _StreamMetrics:
+    """Iterable whose iter() returns one shared iterator, with no __next__ of its own."""
+
+    def __init__(self, items: list) -> None:
+        """
+        Wrap the items in a single underlying iterator.
+
+        :param items: Metric names.
+        :return: None.
+        """
+        self._it = iter(items)
+
+    def __iter__(self):
+        """
+        Return the shared underlying iterator.
+
+        :return: The iterator.
+        """
+        return self._it
+
+
+def test_a_stream_backed_metrics_iterable_still_produces_its_columns() -> None:
+    tree_df = _tree_df([
+        {'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': 100.0, 'tree_count': 1, 'tree_ht': 20.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 50.0, 'tree_count': 1, 'tree_ht': 8.0},
+    ])
+    params = {'ht': _entry('ht', _StreamMetrics(['max', 'mean']))}
+
+    result, columns = _stand(tree_df, params)
+
+    assert columns == ['stand_ht_m_max', 'stand_ht_m_mean']
+    assert result.loc['p', 'stand_ht_m_mean'] == pytest.approx(16.0)

@@ -992,7 +992,7 @@ stand_config['crown_depth'] = {
 fuel_analyst(in_dir='path/to/Survey123_Data', out_dir='path/to/results', stand_summary_params=stand_config)
 ```
 
-To reproduce a 0.5.x analysis, request `mean_bawtd` wherever the old configuration requested `mean`, and read the `_mean_bawtd` columns where the old script read `_mean` (or an unsuffixed `stand_cbd_kgpm3_*` column). The [release notes](docs/RELEASE_NOTES.md#migration-table-for-stand-means) list every renamed, reused, removed, and new column. The equations are in the [technical reference](docs/TECHNICAL_REFERENCE.md#3310-tree-weighting-and-stand-level-summaries).
+To retain 0.5.x basal-area weighting, request `mean_bawtd` wherever the old configuration requested `mean`, and read the `_mean_bawtd` columns where the old script read `_mean` (or an unsuffixed `stand_cbd_kgpm3_*` column). The [release notes](docs/RELEASE_NOTES.md#migration-table-for-stand-means) list every renamed, reused, removed, and new column. The equations are in the [technical reference](docs/TECHNICAL_REFERENCE.md#3310-tree-weighting-and-stand-level-summaries).
 
 #### Valid `att_source` values
 
