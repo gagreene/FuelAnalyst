@@ -12,7 +12,7 @@ import pandas as pd
 import numpy as np
 import itertools
 
-from . import error_handling, helper, table_reader, tree_sampling
+from . import error_handling, helper, stand_summary_metrics, table_reader, tree_sampling
 
 
 # VARIABLES FOR BIOMASS MODELING
@@ -60,15 +60,9 @@ tree_broadleaf_decay_class_dict = {
     6: [0.05, 0, 0, 0]
 }
 
-attribute_weighting_dict = {
-    'ht': 'ba',
-    'cbh': 'ba',
-    'dcbh': 'ba',
-    'fsg': 'ba',
-    'crwn_dpth': 'ba',
-    'flame_length': 'ba',
-    'fire_intensity': 'ba',
-}
+# Attributes averaged with a tree weight, in the order of their tree_{att}_wtd (BA product) columns.
+# 'mean' weights them by tree density (per-stem mean), 'mean_bawtd' by basal area.
+weighted_attributes = stand_summary_metrics.WEIGHTED_ATTRIBUTES
 
 _PLOT_RADIUS_FIELDS = {
     'lgtree': 'lgtree_plot_radius',
@@ -532,31 +526,38 @@ def _calc_stand_attributes(
         else:
             return (_tree_df[f'tree_{_class_var}'] >= _lower) & (_tree_df[f'tree_{_class_var}'] < _upper)
 
-    def unweight_value(_att, _value, _tree_df) -> pd.Series:
+    def unweight_value(_att, _value, _tree_df, _weight_field, _products=None) -> pd.Series:
         """
-        Unweights the value based on the attribute type.
+        Divide per-parent sums by the summed weights of the trees that carry a value.
 
-        :param _att: Attribute type (e.g., 'dens', 'ba', 'cfl', etc.).
-        :param _value: Series of values to unweight.
-        :param _tree_df: DataFrame containing tree data.
-        :return: Unweighted Series of values.
+        :param _att: Weighted attribute (see weighted_attributes) or 'cbd'.
+        :param _value: Per-parent sums: the summed weighted products, or for CBD the summed
+            canopy fuel load of the whole subset.
+        :param _tree_df: Tree records of the current summary and size class.
+        :param _weight_field: Per-hectare weight: 'tree_dens_ha' (standard, per-stem mean) or
+            'tree_ba_ha' (BA-weighted mean).
+        :param _products: For CBD only, each tree's crown depth times the weight, on the
+            aggregation frame.
+        :return: Per-parent means, or for CBD the load divided by the weighted mean crown depth;
+            missing where no valued tree carries a positive weight.
         """
-        if _att in attribute_weighting_dict.keys():
-            field_name = f"tree_{attribute_weighting_dict.get(_att, 'dens')}_ha"
+        if _att == 'cbd':
+            # The mean crown depth uses only the trees that have a crown depth, like the other means
+            depth_trees = _tree_df[_tree_df['tree_crwn_dpth'].notna()]
+            depth_products = _products.loc[depth_trees.index]
+            denom = (depth_products.groupby(depth_trees['ParentGlobalID']).sum() /
+                     depth_trees.groupby('ParentGlobalID')[_weight_field].sum())
+        else:
             # Only trees that have a value carry weight; a plot where none do gets a missing mean, not 0
             valued_trees = _tree_df[_tree_df[f'tree_{_att}'].notna()]
-            denom = valued_trees.groupby('ParentGlobalID')[field_name].sum()
-            denom = denom.where(denom > 0)
-        elif _att == 'cbd':
-            field_name = f'tree_{attribute_weighting_dict["crwn_dpth"]}_ha'
-            # The BA-weighted mean crown depth uses only the trees that have a crown depth, like the other means
-            depth_trees = _tree_df[_tree_df['tree_crwn_dpth'].notna()]
-            denom = (depth_trees.groupby('ParentGlobalID')['tree_crwn_dpth_wtd'].sum() /
-                     depth_trees.groupby('ParentGlobalID')[field_name].sum())
-            denom = denom.where(denom > 0)
-        else:
-            denom = 1
+            denom = valued_trees.groupby('ParentGlobalID')[_weight_field].sum()
+        denom = denom.where(denom > 0)
         return _value / denom
+
+    # Per-tree products and masks are aligned by index label, so a duplicated label (possible for
+    # direct callers) would repeat or mismatch rows; fresh positional labels keep each tree once
+    if not tree_df.index.is_unique:
+        tree_df = tree_df.reset_index(drop=True)
 
     # Initialize a list of keep columns for the final master DataFrame
     keep_columns = []
@@ -566,38 +567,117 @@ def _calc_stand_attributes(
     live_presence = df.get('_tree_live_trees_present', pd.Series(pd.NA, index=df.index))
     no_live_trees = live_presence.eq(False).fillna(False)
     additive = {'dens', 'ba', 'cfl', 'foliage', 'branches', 'wood', 'bark', 'foliage_fofem', 'branches_fofem'}
+    mean_weight_fields = stand_summary_metrics.MEAN_WEIGHT_FIELDS
+    # Density products, one per source, formed on first use and reused across summary and class masks
+    density_products = {}
 
-    def sum_stand_values(records: pd.DataFrame, column: str) -> pd.Series:
+    def get_density_products(_att: str) -> pd.Series:
+        """
+        Return each tree's value times its density, formed once per source on the aggregation frame.
+
+        :param _att: Weighted attribute (crwn_dpth for CBD).
+        :return: Index-aligned Series of tree_{att} times tree_dens_ha; never stored on tree_df.
+        """
+        if _att not in density_products:
+            density_products[_att] = tree_df[f'tree_{_att}'] * tree_df['tree_dens_ha']
+        return density_products[_att]
+
+    def sum_stand_values(
+            records: pd.DataFrame,
+            column: str | None = None,
+            values: pd.Series | None = None
+    ) -> pd.Series:
         """
         Sum observations and preserve missing contributions from retained dead stems.
 
         :param records: Tree records matching the current summary and size class.
-        :param column: Per-area measurement to sum.
+        :param column: Per-area measurement of records to sum; used when values is None.
+        :param values: Index-aligned per-tree products on the aggregation frame to sum instead.
         :return: Per-parent totals, missing when a retained stem's contribution is unknown.
         """
-        value = records.groupby('ParentGlobalID')[column].sum()
+        if values is None:
+            products = records[column]
+            value = records.groupby('ParentGlobalID')[column].sum()
+        else:
+            products = values.loc[records.index]
+            value = products.groupby(records['ParentGlobalID']).sum()
         if has_retained:
-            missing = retained.loc[records.index] & records[column].isna()
+            # Checked on the unfiltered subset, before trees without a value are left out
+            missing = retained.loc[records.index] & products.isna()
             value = value.mask(value.index.isin(records.loc[missing, 'ParentGlobalID']))
         return value
+
+    def calc_metric(_att: str, _ext: str, _metric: str, _mask: pd.Series) -> pd.Series | None:
+        """
+        Calculate one stand metric for the trees selected by a mask.
+
+        :param _att: Resolved att_source of the entry.
+        :param _ext: Column-name extension of the attribute's per-area tree column.
+        :param _metric: 'sum', 'min', 'max', 'mean' (density-weighted), or 'mean_bawtd'
+            (BA-weighted); for CBD only the two means.
+        :param _mask: Boolean mask of the summary and size-class subset of tree_df.
+        :return: Per-parent values, or None for a metric that is not calculated.
+        """
+        records = tree_df[_mask]
+        if _att == 'cbd':
+            # CBD = summed canopy fuel load / mean crown depth, weighted as the metric requests
+            if _metric not in mean_weight_fields:
+                return None
+            if _metric == 'mean_bawtd':
+                depth_products = tree_df['tree_crwn_dpth_wtd']
+            else:
+                depth_products = get_density_products('crwn_dpth')
+            load = records.groupby('ParentGlobalID')['tree_cfl_cnbe_ha'].sum()
+            return unweight_value(_att, load, records, mean_weight_fields[_metric], depth_products)
+        if _metric == 'sum':
+            return sum_stand_values(records, f'tree_{_att}{_ext}')
+        if _metric in ('min', 'max'):
+            # Extremes of the raw tree values, leaving out records that represent no stems
+            column = f'tree_{_att}' if _att in weighted_attributes else f'tree_{_att}{_ext}'
+            if 'tree_dens_ha' in records.columns:
+                records = records[records['tree_dens_ha'] != 0]
+            grouped = records.groupby('ParentGlobalID')[column]
+            return grouped.min() if _metric == 'min' else grouped.max()
+        if _metric in mean_weight_fields and _att in weighted_attributes:
+            if _metric == 'mean_bawtd':
+                value = sum_stand_values(records, f'tree_{_att}_wtd')
+            else:
+                value = sum_stand_values(records, values=get_density_products(_att))
+            return unweight_value(_att, value, records, mean_weight_fields[_metric])
+        return None
+
+    # Apply the shared metric rules (silent for entries already normalized by the pipeline)
+    stand_summary_params = stand_summary_metrics.enforce_stand_summary_metrics(stand_summary_params)
 
     for att_name, att_dict in stand_summary_params.items():
         att = att_dict.get('att_source', att_name)
         override_field_name = att_dict.get('override_field_name', False)
         summary_list = att_dict.get('summary', [])
         summary_permutation = att_dict.get('summary_permutation', 'all')
-        metrics = att_dict.get('metrics', [])
+        metrics = stand_summary_metrics.normalize_metrics(att_dict.get('metrics'))
         units = att_dict.get('units', '')
         if units:
             units = f'_{units}'
         classes = att_dict.get('classes', {})
+
+        # Means are defined only for the weighted attributes and CBD (a fixed-name entry requesting
+        # one was already rejected by enforce_stand_summary_metrics())
+        unsupported = [metric for metric in metrics if metric in mean_weight_fields]
+        if att != 'cbd' and att not in weighted_attributes and unsupported:
+            logger.warning(
+                "Stand summary '%s' (att_source '%s'): the metrics %s are calculated only for %s and "
+                "cbd and were skipped; the entry's other metrics are kept.",
+                att_name, att, unsupported, list(weighted_attributes),
+                extra={'issue_code': 'unsupported_stand_metric'}
+            )
+            metrics = [metric for metric in metrics if metric not in mean_weight_fields]
 
         # Get the column name extension based on the attribute type
         if att in ['dens', 'ba']:
             ext = '_ha'
         elif att in ['cfl', 'foliage', 'branches', 'wood', 'bark']:
             ext = '_cnbe_ha'
-        elif att in attribute_weighting_dict.keys():
+        elif att in weighted_attributes:
             ext = '_wtd'
         else:
             ext = ''
@@ -611,109 +691,29 @@ def _calc_stand_attributes(
             zero_sum = confirmed_absence
             if att in {'dens', 'ba'} and 'live' in summary.split('_'):
                 zero_sum = confirmed_absence | no_live_trees
-            if att != 'cbd':
-                for metric in metrics:
-                    unweight = False
-                    if metric == 'sum':
-                        value = sum_stand_values(tree_df[summary_mask], f'tree_{att}{ext}')
-                    elif metric == 'min':
-                        if att in attribute_weighting_dict.keys():
-                            value = tree_df[summary_mask].groupby('ParentGlobalID')[f'tree_{att}'].min()
-                        else:
-                            value = tree_df[summary_mask].groupby('ParentGlobalID')[f'tree_{att}{ext}'].min()
-                    elif metric == 'max':
-                        if att in attribute_weighting_dict.keys():
-                            value = tree_df[summary_mask].groupby('ParentGlobalID')[f'tree_{att}'].max()
-                        else:
-                            value = tree_df[summary_mask].groupby('ParentGlobalID')[f'tree_{att}{ext}'].max()
-                    elif metric == 'mean':
-                        value = sum_stand_values(tree_df[summary_mask], f'tree_{att}{ext}')
-                        unweight = True
-                    else:
-                        continue
 
-                    if unweight:
-                        # Unweight values
-                        value = unweight_value(att, value, tree_df[summary_mask])
+            # The whole summary first, then each class range (bounds start at the first cutoff)
+            group_masks = [('', summary_mask)]
+            for class_var, cutoffs in classes.items():
+                for lower, upper in zip(list(cutoffs)[:-1], list(cutoffs)[1:]):
+                    class_label = f'{class_var}{lower}plus' if np.isinf(upper) else f'{class_var}{lower}-{upper}'
+                    class_mask = get_class_mask(tree_df, class_var, lower, upper)
+                    group_masks.append((f'_{class_label}', summary_mask & class_mask))
+
+            for class_suffix, mask in group_masks:
+                for metric in metrics:
+                    value = calc_metric(att, ext, metric, mask)
+                    if value is None:
+                        continue
 
                     # Assign data to new column
                     if override_field_name:
                         colname = att_name
                     else:
-                        colname = f'stand_{att_name}{units}_{summary}_{metric}'.replace('_total', '')
+                        colname = f'stand_{att_name}{units}_{summary}{class_suffix}_{metric}'.replace('_total', '')
                     new_columns[colname] = df.GlobalID.map(value)
                     if metric == 'sum' and att in additive:
                         new_columns[colname] = new_columns[colname].mask(zero_sum, 0.)
-            else:
-                # Get sum of cfl values by plot
-                value = tree_df[summary_mask].groupby('ParentGlobalID')[f'tree_cfl_cnbe_ha'].sum()
-
-                # Unweight values
-                value = unweight_value(att, value, tree_df[summary_mask])
-
-                # Assign data to new column
-                if override_field_name:
-                    colname = att_name
-                else:
-                    colname = f'stand_{att_name}{units}_{summary}'.replace('_total', '')
-                new_columns[colname] = df.GlobalID.map(value)
-
-            # Process class cutoffs if present
-            for class_var, cutoffs in classes.items():
-                # Bounds start at first value in cutoffs
-                bounds = cutoffs
-                for i in range(len(bounds)):
-                    lower = bounds[i]
-                    upper = bounds[i + 1] if i + 1 < len(bounds) else None
-                    if upper is None:
-                        break
-                    class_label = f'{class_var}{lower}plus' if np.isinf(upper) else f'{class_var}{lower}-{upper}'
-                    class_mask = get_class_mask(tree_df, class_var, lower, upper)
-                    mask = summary_mask & class_mask
-                    if att != 'cbd':
-                        for metric in metrics:
-                            unweight = False
-                            if metric == 'sum':
-                                value = sum_stand_values(tree_df[mask], f'tree_{att}{ext}')
-                            elif metric == 'min':
-                                if att in attribute_weighting_dict.keys():
-                                    value = tree_df[mask].groupby('ParentGlobalID')[f'tree_{att}'].min()
-                                else:
-                                    value = tree_df[mask].groupby('ParentGlobalID')[f'tree_{att}{ext}'].min()
-                            elif metric == 'max':
-                                if att in attribute_weighting_dict.keys():
-                                    value = tree_df[mask].groupby('ParentGlobalID')[f'tree_{att}'].max()
-                                else:
-                                    value = tree_df[mask].groupby('ParentGlobalID')[f'tree_{att}{ext}'].max()
-                            elif metric == 'mean':
-                                value = sum_stand_values(tree_df[mask], f'tree_{att}{ext}')
-                                unweight = True
-                            else:
-                                continue
-
-                            if unweight:
-                                # Unweight values
-                                value = unweight_value(att, value, tree_df[mask])
-
-                            # Assign data to new column
-                            if override_field_name:
-                                colname = att_name
-                            else:
-                                colname = f'stand_{att_name}{units}_{summary}_{class_label}_{metric}'.replace('_total', '')
-                            new_columns[colname] = df.GlobalID.map(value)
-                            if metric == 'sum' and att in additive:
-                                new_columns[colname] = new_columns[colname].mask(zero_sum, 0.)
-                    else:
-                        value = tree_df[mask].groupby('ParentGlobalID')[f'tree_cfl_cnbe_ha'].sum()
-                        # Unweight values
-                        value = unweight_value(att, value, tree_df[mask])
-
-                        # Assign data to new column
-                        if override_field_name:
-                            colname = att_name
-                        else:
-                            colname = f'stand_{att_name}{units}_{summary}_{class_label}'.replace('_total', '')
-                        new_columns[colname] = df.GlobalID.map(value)
 
         if new_columns:
             df = pd.concat([df, pd.DataFrame(new_columns, index=df.index)], axis=1)
@@ -1633,30 +1633,18 @@ def _calc_tree_weighted_attributes(tree_df: pd.DataFrame) -> pd.DataFrame:
     """
     Calculate weighted attributes for each tree based on its density and basal area.
 
-    This function computes the weighted height, crown base height (CBH), dead crown base height (DCBH),
-    fuel strata gap, crown depth, flame length, and fire intensity for each tree,
-    using the tree's density or basal area as weighting factors.
+    This function computes the basal-area-weighted height, crown base height (CBH), dead crown base
+    height (DCBH), fuel strata gap, crown depth, flame length, and fire intensity for each tree
+    (the value times the tree's basal area per hectare). The density products used by the standard
+    (per-stem) means are formed only while averaging and are not stored.
 
     :param tree_df: DataFrame containing weighted values.
-    :return: Updated DataFrame with new columns for weighted attributes.
+    :return: Updated DataFrame with a tree_{att}_wtd column for each weighted attribute.
     """
-    attribute_weighting_dict = {
-        'ht': 'ba',
-        'cbh': 'ba',
-        'dcbh': 'ba',
-        'fsg': 'ba',
-        'crwn_dpth': 'ba',
-        'flame_length': 'ba',
-        'fire_intensity': 'ba',
-    }
     print('\tCalculating tree weighted attributes')
-    for att, att_wt_mult in attribute_weighting_dict.items():
-        # Get the column names for the attribute and its weight multiplier
-        att_col = f'tree_{att}'
-        wtd_col = f'tree_{att}_wtd'
-
-        # Calculate the weighted attribute
-        tree_df[wtd_col] = tree_df[att_col] * tree_df[f'tree_{att_wt_mult}_ha']
+    for att in weighted_attributes:
+        # Calculate the BA-weighted attribute
+        tree_df[f'tree_{att}_wtd'] = tree_df[f'tree_{att}'] * tree_df['tree_ba_ha']
 
     return tree_df
 

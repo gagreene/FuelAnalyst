@@ -49,6 +49,7 @@ FuelAnalyst/
 |   |   |-- error_handling.py      Run-scoped logging and CSV reports
 |   |   |-- plot_attributes.py
 |   |   |-- plants_regen.py
+|   |   |-- stand_summary_metrics.py  Stand-summary metric rules (mean, mean_bawtd, CBD)
 |   |   |-- trees.py
 |   |   |-- canopy_cover.py
 |   |   |-- woody_debris.py
@@ -266,8 +267,8 @@ zero biomass and the `plant_species_not_in_table` warning. See `docs/CONTRIBUTIO
 
 Processes the `survey_0`, `sapling_1`, and `tree_plot_2` tables (read through `table_reader`). It calculates
 density expansion factors, CNBE biomass, modeled heights, crown fuels, fuel
-strata gap, tree fire attributes, basal-area-weighted stand summaries, and
-species composition. It returns the processed plot table, its output-column
+strata gap, tree fire attributes, weighted stand summaries (standard and
+basal-area-weighted means), and species composition. It returns the processed plot table, its output-column
 list, and `master_tree_df`. `master_tree_df` includes both live and dead
 trees, distinguished by a `status` column; `dens_live_ha`/`ba_live_ha` are 0
 for dead trees, while `dens_ha`/`ba_ha` hold real totals for every tree.
@@ -644,11 +645,35 @@ interchangeable:
 
 ### Tree calculations
 
-- Many height, crown, flame, and fire-intensity means are basal-area weighted,
-  not arithmetic means. The denominator is the basal area of the trees that
-  have a value for the attribute, so a tree with a missing value (for example,
-  a dead tree with no crown base height) does not dilute the mean, and a plot
-  where no tree has a value gets a missing mean instead of 0.
+> **Breaking change in 0.6.0: stand means.** The metric `mean` is now the standard
+> (per-stem) mean, weighted by `tree_dens_ha`, and the basal-area-weighted mean is
+> `mean_bawtd`. The 110 BA-weighted columns of `master_fuel_df.csv` keep their values under
+> `_mean_bawtd` names, the 72 `cbh`, `dcbh`, and `fsg` columns that end in `_mean` keep
+> their names but now hold per-stem means (a script reading them gets different numbers
+> without any error), 38 old names are removed, and 9 new per-stem canopy bulk density
+> columns are added. Copied 0.5.x configurations with `metrics: ['mean']` change meaning in
+> the same way, including the fixed-name ConPyro entries. The
+> [migration table by column name](RELEASE_NOTES.md#migration-table-for-stand-means) lists
+> every column.
+
+- Height, crown base height, dead crown base height, fuel strata gap, crown depth,
+  flame length, and fire-intensity means are weighted, not arithmetic means of tree
+  records. Metric `mean` weights each tree by `tree_dens_ha` (standard, per-stem
+  mean, Eq. 11 of the technical reference) and `mean_bawtd` by `tree_ba_ha`
+  (BA-weighted mean, Eq. 12); `min` and `max` are the extremes of the raw values.
+  The denominator is the weight of the trees that have a value for the attribute,
+  so a tree with a missing value (for example, a dead tree with no crown base
+  height) does not dilute either mean, and a plot where no tree has a value gets a
+  missing mean instead of 0. The BA product stays in `tree_{att}_wtd`
+  (`_calc_tree_weighted_attributes()`); density products are formed in
+  `_calc_stand_attributes()` (`get_density_products()`, one index-aligned Series per
+  source, reused across summary and DBH masks) and never stored on `tree_df`, so
+  `tree_plot_2.csv` and `master_tree_df.csv` keep their columns. A retained dead stem
+  whose product is missing masks its parent's numerator for both means, as for sums.
+- Stand canopy bulk density is the summed canopy fuel load of the subset divided by the
+  mean crown depth of the trees that have a crown depth, weighted as the metric
+  requests (`mean` by density, `mean_bawtd` by BA). It is not built from the stand
+  height and CBH means, and its output names end in the metric.
 - Flame length and fire intensity are calculated only for burned plots
   (`treatment_type` of `burned`, ignoring case and surrounding spaces; see
   `_get_burned_plot_ids`). Trees of other plots are left missing, so unburned
@@ -724,17 +749,42 @@ shows the output groups for all nonempty status/type subsets.
 `conpyro_params` or `fofem_consume_params`; a same-named entry supplied through
 `stand_summary_params` is replaced by the merge. Enforcement uses the resolved
 `att_source` (or entry name when it is absent): `dens`, `ba`, `cfl`, `foliage`,
-`branches`, `wood`, `bark`, `foliage_fofem`, and `branches_fofem` are sum-only;
-`cbd` has an empty metrics list because its calculation is separate. The
+`branches`, `wood`, `bark`, `foliage_fofem`, and `branches_fofem` are sum-only. The
 default `cfl` entry now emits only `_sum` columns, not `_min`, `_max`, or
-`_mean`. The fixed-attribute rule takes precedence over the ConPyro rule.
+`_mean`. The fixed-attribute rule takes precedence over the CBD and ConPyro rules.
 
-The six single-column ConPyro height, CBH, and FSG entries accept exactly one
-of `min`, `max`, or `mean` (default `mean`). Duplicate metric names are removed
-first, preserving their first occurrence. A duplicate-only valid choice is
-normalized without a warning; a different fixed-metric request or an invalid
-single-column choice is replaced with its default and logged through the Trees
-source. On a completed run, these configuration warnings appear under
+The metric rules live in `components/stand_summary_metrics.py`
+(`normalize_stand_summary_entry()`, `enforce_stand_summary_metrics()`), which both
+`pipeline._enforce_fixed_stand_summary_metrics()` (the existing entry point) and
+`trees._calc_stand_attributes()` call, so direct `process_trees()` calls are
+normalized identically. Rechecking a canonical entry is silent, so a top-level run
+reports each actual override once. Entries are copied, never modified.
+
+- The six single-column ConPyro height, CBH, and FSG entries accept exactly one
+  of `min`, `max`, `mean` (per-stem), or `mean_bawtd` (default `mean_bawtd`). The two ConPyro
+  CBD entries accept exactly one of `mean` or `mean_bawtd` (default `mean_bawtd`). Duplicate
+  metric names are removed first, preserving their first occurrence. A duplicate-only valid choice
+  is normalized without a warning; an invalid choice is replaced with `['mean_bawtd']` and logged
+  through the Trees source (`single_metric_overridden`). A fixed-name entry whose resolved
+  `att_source` cannot supply any allowed metric logs `model_field_metric_unsupported` and raises
+  `StandSummaryMetricError`; `fuel_analyst()` writes the error report before re-raising.
+- Ordinary `cbd` entries accept `mean`, `mean_bawtd`, or both (the default requests both). A
+  legacy empty request (omitted, `None`, or `[]`) becomes `['mean_bawtd']` silently; a nonempty
+  request with no valid metric (for example `['sum']`) becomes `['mean_bawtd']` with one
+  `fixed_metrics_overridden` warning, and a mixed list keeps its valid names with the same warning.
+- Custom sources: the two means are defined for the seven weighted attributes
+  (`WEIGHTED_ATTRIBUTES`: `ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`,
+  `fire_intensity`) and `cbd`. An ordinary entry whose resolved `att_source` is anything else
+  (for example `dbh`) skips a `mean` or `mean_bawtd` request with one
+  `unsupported_stand_metric` warning and keeps its other metrics (`['max', 'mean']` gives `max`
+  only); with `override_field_name` true the same request logs `model_field_metric_unsupported`
+  and raises. In 0.5.x, `mean` on such a source returned the sum.
+- Output names append the metric (`stand_cbh_m_live_conifer_mean`,
+  `stand_cbh_m_live_conifer_mean_bawtd`, `stand_cbd_kgpm3_live_mean_bawtd`); `mean_bawtd` survives
+  the global `.replace('_total', '')`. Fixed-name entries use the bare key, so several metrics,
+  classes, or permutations aimed at one name overwrite each other.
+
+On a completed run, these configuration warnings appear under
 `General Error` in `fuelanalyst_errors.csv` because they are not tied to a plot.
 
 ### Fuel depth, canopy averaging, and tallied woody correction
