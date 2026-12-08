@@ -168,7 +168,7 @@ The metrics field lists the summary statistics computed for each attribute and s
 | min | Minimum per-tree value in the subset | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity |
 | max | Maximum per-tree value in the subset | ht, cbh, dcbh, fsg, crwn_dpth, flame_length, fire_intensity |
 
-For the weighted attributes, sum returns the sum of tree value × BA/ha (a basal-area product that is rarely useful on its own); the default dictionaries do not request it. The min and max metrics are raw tree values, not weighted: they cover every tree of the subset that has a value, except records that represent no stems (density of zero), which are left out of the extremes as they are of both means.
+For the weighted attributes, sum returns the sum of tree value × BA/ha (a basal-area product that is rarely useful on its own); the default dictionaries do not request it. The min and max metrics are raw tree values, not weighted: they cover every tree of the subset that has a value, except records with a stem count of zero, which are left out of the extremes. A tree whose density could not be calculated (for example a missing plot radius) is a measured tree and stays in the min and max, while it carries no weight in either mean.
 
 #### 2.2.4.1 Fixed metrics
 

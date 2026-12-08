@@ -902,13 +902,13 @@ def test_zero_weight_records_beside_valid_peers_add_nothing() -> None:
     assert result.loc['p', 'stand_cbh_m_mean_bawtd'] == pytest.approx(6.0)
 
 
-def test_min_and_max_leave_out_records_that_represent_no_stems() -> None:
+def test_min_and_max_leave_out_records_with_a_stem_count_of_zero() -> None:
     tree_df = _tree_df([
-        {'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': 100.0, 'tree_ht': 20.0},
-        {'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 50.0, 'tree_ht': 8.0},
-        # No stems (density 0): its recorded height must not set the extremes
-        {'ParentGlobalID': 'p', 'tree_dbh': 0.0, 'tree_dens_ha': 0.0, 'tree_ht': 40.0},
-        {'ParentGlobalID': 'p', 'tree_dbh': 0.0, 'tree_dens_ha': 0.0, 'tree_ht': 1.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': 100.0, 'tree_count': 1, 'tree_ht': 20.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 50.0, 'tree_count': 1, 'tree_ht': 8.0},
+        # No stems (count 0): its recorded height must not set the extremes
+        {'ParentGlobalID': 'p', 'tree_dbh': 15.0, 'tree_dens_ha': 0.0, 'tree_count': 0, 'tree_ht': 40.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 15.0, 'tree_dens_ha': 0.0, 'tree_count': 0, 'tree_ht': 1.0},
     ])
     params = {'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd'])}
 
@@ -917,4 +917,48 @@ def test_min_and_max_leave_out_records_that_represent_no_stems() -> None:
     assert result.loc['p', 'stand_ht_m_min'] == pytest.approx(8.0)
     assert result.loc['p', 'stand_ht_m_max'] == pytest.approx(20.0)
     # Hand check: per-stem mean (100 x 20 + 50 x 8) / 150 = 16
+    assert result.loc['p', 'stand_ht_m_mean'] == pytest.approx(16.0)
+
+
+def test_min_and_max_keep_a_measured_tree_whose_density_failed() -> None:
+    tree_df = _tree_df([
+        {'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 100.0, 'tree_count': 1, 'tree_ht': 10.0},
+        # Valid DBH and count but no usable plot radius: density 0, still a measured 30 m tree
+        {'ParentGlobalID': 'p', 'tree_dbh': 40.0, 'tree_dens_ha': 0.0, 'tree_count': 1, 'tree_ht': 30.0},
+    ])
+    params = {'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd'])}
+
+    result, _ = _stand(tree_df, params)
+
+    assert result.loc['p', 'stand_ht_m_max'] == pytest.approx(30.0)
+    assert result.loc['p', 'stand_ht_m_min'] == pytest.approx(10.0)
+    # The failed record carries no weight in either mean
+    assert result.loc['p', 'stand_ht_m_mean'] == pytest.approx(10.0)
+    assert result.loc['p', 'stand_ht_m_mean_bawtd'] == pytest.approx(10.0)
+
+
+def test_a_trailing_none_dbh_cutoff_ends_the_classes() -> None:
+    tree_df = _tree_df([
+        {'ParentGlobalID': 'p', 'tree_dbh': 3.0, 'tree_dens_ha': 100.0, 'tree_count': 1, 'tree_ht': 4.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 12.0, 'tree_dens_ha': 50.0, 'tree_count': 1, 'tree_ht': 12.0},
+    ])
+    params = {'ht': _entry('ht', ['max'], classes={'dbh': [0, 5, None]})}
+
+    result, columns = _stand(tree_df, params)
+
+    assert columns == ['stand_ht_m_max', 'stand_ht_m_dbh0-5_max']
+    assert result.loc['p', 'stand_ht_m_max'] == pytest.approx(12.0)
+    assert result.loc['p', 'stand_ht_m_dbh0-5_max'] == pytest.approx(4.0)
+
+
+def test_a_one_shot_metrics_iterator_still_produces_its_columns() -> None:
+    tree_df = _tree_df([
+        {'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': 100.0, 'tree_count': 1, 'tree_ht': 20.0},
+        {'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 50.0, 'tree_count': 1, 'tree_ht': 8.0},
+    ])
+    params = {'ht': _entry('ht', iter(['max', 'mean']))}
+
+    result, columns = _stand(tree_df, params)
+
+    assert columns == ['stand_ht_m_max', 'stand_ht_m_mean']
     assert result.loc['p', 'stand_ht_m_mean'] == pytest.approx(16.0)

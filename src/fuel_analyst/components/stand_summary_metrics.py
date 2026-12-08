@@ -209,6 +209,9 @@ def normalize_stand_summary_entry(name: str, params: dict) -> dict:
                 message, extra={'issue_code': 'model_field_metric_unsupported'}
             )
             raise StandSummaryMetricError(message)
+        if hasattr(params.get('metrics'), '__next__'):
+            # A one-shot iterator was consumed by normalization: store the materialized list
+            return _with_metrics(params, requested)
         return params
 
     entry_options = CBD_METRICS if name in SINGLE_METRIC_CONPYRO_CBD_ENTRIES else SINGLE_METRIC_OPTIONS

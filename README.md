@@ -953,7 +953,7 @@ Heights, crown base heights, dead crown base heights, fuel strata gaps, crown de
 | `mean_bawtd` | Basal area per hectare (`tree_ba_ha`) | Basal-area-weighted mean: larger trees count in proportion to their basal area | `_mean_bawtd` |
 | `min`, `max` | None | Smallest and largest raw tree value | `_min`, `_max` |
 
-`min` and `max` are raw tree values, not weighted: they cover every tree of the subset that has a value, except records that represent no stems (density of zero), which are left out of the extremes as they are of both means.
+`min` and `max` are raw tree values, not weighted: they cover every tree of the subset that has a value, except records with a stem count of zero, which are left out of the extremes. A tree whose density could not be calculated (for example a missing plot radius) is a measured tree and stays in `min` and `max`, while it carries no weight in either mean.
 
 Both weighted means are taken over the trees that have a value for the attribute, so a tree without a value (for example, a dead tree with no crown base height) does not dilute the mean, and a plot where no tree has a value gets a missing mean, not 0. Either mean can be requested for any of the weighted attributes (`ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, and `fire_intensity`), and one entry can request both. For a tree with a valid diameter, basal area per hectare is density times pi (DBH / 200)^2, so both weights select the same trees; only their relative influence differs (for a 20 cm tree at 25 trees/ha and a 10 cm tree at 100 trees/ha, heights of 20 m and 10 m give a standard mean of 12 m and a basal-area-weighted mean of 15 m).
 

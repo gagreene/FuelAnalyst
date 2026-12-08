@@ -632,10 +632,11 @@ def _calc_stand_attributes(
         if _metric == 'sum':
             return sum_stand_values(records, f'tree_{_att}{_ext}')
         if _metric in ('min', 'max'):
-            # Extremes of the raw tree values, leaving out records that represent no stems
+            # Extremes of the raw tree values, leaving out records whose stem count is zero. A record
+            # with a failed density (missing radius, invalid DBH) is a measured tree and stays.
             column = f'tree_{_att}' if _att in weighted_attributes else f'tree_{_att}{_ext}'
-            if 'tree_dens_ha' in records.columns:
-                records = records[records['tree_dens_ha'] != 0]
+            if 'tree_count' in records.columns:
+                records = records[records['tree_count'] != 0]
             grouped = records.groupby('ParentGlobalID')[column]
             return grouped.min() if _metric == 'min' else grouped.max()
         if _metric in mean_weight_fields and _att in weighted_attributes:
@@ -696,6 +697,8 @@ def _calc_stand_attributes(
             group_masks = [('', summary_mask)]
             for class_var, cutoffs in classes.items():
                 for lower, upper in zip(list(cutoffs)[:-1], list(cutoffs)[1:]):
+                    if upper is None:
+                        break
                     class_label = f'{class_var}{lower}plus' if np.isinf(upper) else f'{class_var}{lower}-{upper}'
                     class_mask = get_class_mask(tree_df, class_var, lower, upper)
                     group_masks.append((f'_{class_label}', summary_mask & class_mask))
