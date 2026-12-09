@@ -11,9 +11,43 @@ Created on Wed Apr 2, 2026
 @author: Gregory A. Greene
 """
 
+from math import isnan
+from numbers import Real
 from typing import Optional, Tuple, Union
 import numpy as np
 from numpy import ma as mask
+
+
+def normalize_cf_thresh(value) -> float | np.ndarray:
+    """Validate crown occurrence thresholds, replacing missing values with 0.5."""
+    if value is None:
+        return 0.5
+
+    # Keep mixed sequences as objects so NumPy cannot coerce booleans to numbers.
+    threshold = mask.asarray(value, dtype=None if isinstance(value, np.ndarray) else object)
+    data = threshold.data
+    hidden = mask.getmask(threshold)
+    range_error = 'cf_thresh must be between 0 and 1 inclusive'
+
+    if data.dtype.kind in 'iuf':
+        if np.any(((data < 0) | (data > 1)) & ~hidden):
+            raise ValueError(range_error)
+        missing = np.isnan(data) | hidden
+        normalized = np.where(missing, 0.5, data) if np.any(missing) else data
+        normalized = normalized.astype(np.float64, copy=False)
+    else:
+        normalized = np.full(data.shape, 0.5)
+        for index, item in np.ndenumerate(data):
+            if (hidden is not mask.nomask and hidden[index]) or item is None:
+                continue
+            if not isinstance(item, Real) or isinstance(item, (bool, np.bool_, np.timedelta64)):
+                raise TypeError('cf_thresh must contain real numbers')
+            if item < 0 or item > 1:
+                raise ValueError(range_error)
+            if not isnan(item):
+                normalized[index] = item
+
+    return normalized.item() if normalized.ndim == 0 else normalized
 
 
 def validate_numeric(

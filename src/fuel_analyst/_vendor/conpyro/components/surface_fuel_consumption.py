@@ -286,7 +286,9 @@ class SFC(object):
         # Iterate through the set dictionary and assign values
         for key, value in set_dict.items():
             if hasattr(self, key):  # Check if the class has the attribute
-                if isinstance(value, np.ndarray):
+                if key == 'sfc' and value is None:
+                    self.sfc = None
+                elif isinstance(value, np.ndarray):
                     setattr(self, key, mask.array(value, mask=np.isnan(value)))
                 else:
                     setattr(self, key, mask.array([value], mask=np.isnan([value])))

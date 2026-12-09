@@ -24,6 +24,10 @@ from .equations.moisture_eqs import (
 )
 
 
+FOREST_FFMC_BOUNDS = (80, 99)
+FOREST_DMC_BOUNDS = (5, 250)
+
+
 class MoistureContent(object):
     def __init__(self):
         # Initialize inputs
@@ -54,9 +58,9 @@ class MoistureContent(object):
 
         # Dict for season cutoff dates
         self.season_cutoff_dates_dict = {
-            1: 531,   # 'Spring' End of spring June 1
+            1: 531,   # 'Spring' End of spring May 31 (inclusive)
             2: 615,   # 'Transitional' End of spring/summer transition June 15
-            3: 901,   # 'Summer' End of summer September 1
+            3: 831,   # 'Summer' End of summer August 31
             4: 1231,  # 'Fall' Fall goes to end of year December 31
         }
 
@@ -361,15 +365,9 @@ class MoistureContent(object):
             if self.stand_type not in self.stand_type_code_dict_inv.values():
                 raise ValueError('stand_type code invalid')
 
-        # Verify ffmc
-        self.ffmc = validate_numeric(self.ffmc, 'ffmc')
-        # Modify ffmc value to range between 80-97
-        self.ffmc = mask.clip(self.ffmc, 80, 97)
-
-        # Verify dmc
-        self.dmc = validate_numeric(self.dmc, 'dmc')
-        # Modify dmc value to range between 10-200
-        self.dmc = mask.clip(self.dmc, 10, 200)
+        # Verify and clip forest moisture codes.
+        self.ffmc = mask.clip(validate_numeric(self.ffmc, 'ffmc'), *FOREST_FFMC_BOUNDS)
+        self.dmc = mask.clip(validate_numeric(self.dmc, 'dmc'), *FOREST_DMC_BOUNDS)
 
         # Verify wx_date
         if self.wx_date is not None:
@@ -498,7 +496,22 @@ class MoistureContent(object):
                     setattr(self, key, mask.array(value, mask=np.isnan(value)))
                 else:
                     setattr(self, key, mask.array([value], mask=np.isnan([value])))
+                if key in ('ffmc', 'dmc'):
+                    self.mc_inputs_verified = False
         return
+
+    def _check_cached_mc_weather(self):
+        """Revalidate edited standalone inputs before evaluating their equations."""
+        for value, bounds in ((self.ffmc, FOREST_FFMC_BOUNDS), (self.dmc, FOREST_DMC_BOUNDS)):
+            if isinstance(value, mask.MaskedArray) and value.shape == self.ref_array.shape:
+                data = value.data
+                valid = ((data >= bounds[0]) & (data <= bounds[1])
+                         | (np.isnan(data) & mask.getmaskarray(value)))
+                if np.all(valid):
+                    continue
+            self._check_array_mc()
+            self._verify_inputs_mc()
+            break
 
     def run_mc(self):
         self._log('\t[MoistureContent] Starting run_mc...')
@@ -507,6 +520,8 @@ class MoistureContent(object):
             self._log('\t[MoistureContent] Verifying inputs...')
             self._check_array_mc()
             self._verify_inputs_mc()
+        else:
+            self._check_cached_mc_weather()
 
         if self.season is None:
             self._log('\t[MoistureContent] Calculating season from wx_date...')
