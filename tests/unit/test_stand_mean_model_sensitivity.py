@@ -16,6 +16,7 @@ and caching it keeps this module fast. run_conpyro is imported lazily (see real_
 """
 import copy
 import hashlib
+import inspect
 import shutil
 from pathlib import Path
 
@@ -24,8 +25,12 @@ import pandas as pd
 import pytest
 
 from fuel_analyst import pipeline
+from fuel_analyst._vendor.conpyro import conpyro as vendored_conpyro
 from fuel_analyst.components import woody_debris
 from real_conpyro_fixtures import ROW, make_params, run_conpyro_module  # noqa: F401  (the fixture is used by name)
+
+# ConPyro releases that accept cf_thresh keep the returned fsg physical and return the ladder gap as crowning_fsg
+_HAS_CROWNING_API = 'cf_thresh' in inspect.signature(vendored_conpyro.ConPyro.initialize).parameters
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / 'examples' / 'data' / 'Survey123_Data'
 # Weather of one real scenario (plot P15, 2024-06-09) applied to every plot, at four wind speeds (km/h)
@@ -37,7 +42,7 @@ _SMOOTH_ROS = False
 _CROS_MODEL = 1
 _CFO_MODEL = 5
 # Fire behaviour outputs requested in addition to the default ones
-_EXTRA_OUTPUTS = ['cros_a', 'fsg_live_ladder', 'fsg_dead_ladder']
+_EXTRA_OUTPUTS = ['cros_a', 'fsg_live_ladder', 'fsg_dead_ladder', 'crowning_fsg']
 # Exported canopy fields that model routing sets to zero for treeless, forest-floor, and nonfuel plots
 _CANOPY_COLUMNS = ['canopy_cover', 'cfl_ovrstry', 'cbd_ovrstry', 'cfl_midstry', 'cbd_midstry', 'ht_ovrstry_live',
                    'cbh_ovrstry', 'fsg']
@@ -55,7 +60,8 @@ _FUEL_BED_HT = 0.4
 # Ladder dataset: one plot gains live conifer saplings (records below 7.5 cm DBH are the midstory)
 _LADDER_PARENT = 'Demo_P09_treated_20210531'
 _LADDER_PLOT = 'P09'
-_SAPLING = {'species': 'FDI', 'count': 5, 'dbh': 3.0, 'ht': 3.0, 'cbh': 1.0}
+# 25 saplings give a midstory load inside ConPyro's live sapling domain (0.1 to 2 kg/m2)
+_SAPLING = {'species': 'FDI', 'count': 25, 'dbh': 3.0, 'ht': 3.0, 'cbh': 1.0}
 _SAPLING_DBH_LIMIT = 7.5
 _LADDER = {
     'conpyro_cbh_ovrstry': {'classes': {'dbh': [_SAPLING_DBH_LIMIT, float('inf')]}},
@@ -389,19 +395,23 @@ def test_cbh_mean_moves_the_sapling_ladder_gap_only_with_ladder_processing(expor
         expected_fsg[label] = gap
     assert expected_fsg['mean'] < expected_fsg['bawtd'] - 1.0
 
-    for process_ladder in (True, False):
+    for process_ladder in (False, True):
+        if process_ladder and not _HAS_CROWNING_API:
+            pytest.skip('the vendored ConPyro predates crowning_fsg; the ladder checks run once it is vendored again')
         returned = {
             label: _fire(run_conpyro_module, tmp_path / f'{label}_{process_ladder}', export, process_ladder)
             for label, export in (('bawtd', bawtd), ('mean', mean))
         }
         for label, result in returned.items():
             plot = result.loc[_LADDER_PLOT]
+            # The returned fsg is the physical input FSG with or without ladder fuels (it also feeds in-stand wind)
+            assert plot['fsg'].tolist() == pytest.approx([input_fsg] * len(_WINDS))
             if process_ladder:
-                assert plot['fsg_live_ladder'].tolist() == pytest.approx([expected_fsg[label]] * len(_WINDS))
+                # ConPyro rounds the ladder gaps to 0.01 m
+                gaps = [expected_fsg[label]] * len(_WINDS)
+                assert plot['crowning_fsg'].tolist() == pytest.approx(gaps, abs=0.005)
+                assert plot['fsg_live_ladder'].tolist() == pytest.approx(gaps, abs=0.005)
                 assert plot['fsg_dead_ladder'].isna().all()
-                assert plot['fsg'].tolist() == pytest.approx([expected_fsg[label]] * len(_WINDS))
-            else:
-                assert plot['fsg'].tolist() == pytest.approx([input_fsg] * len(_WINDS))
         if not process_ladder:
             # Without ladder fuels ConPyro does not read the overstory CBH: every calculated metric agrees
             calculated = _calculated_columns(returned['bawtd'], bawtd)
@@ -424,9 +434,27 @@ def test_midstory_cbd_mean_changes_the_export_but_not_the_fire_metrics(exports, 
     calculated = _calculated_columns(first, bawtd)
     assert {'cfo_prob', 'cros', 'cac', 'hros', 'hfi', 'fire_type', 'fsg_live_ladder'} <= set(calculated)
     pd.testing.assert_frame_equal(first[calculated], second[calculated])
-    # Ladder fuels were processed: populated midstory crowns lowered the returned FSG of some plots
     exported_fsg = _by_plot(bawtd)['fsg'].reindex(first.index.get_level_values('plot_id')).to_numpy()
-    assert (first['fsg'].to_numpy() < exported_fsg - 1e-6).any()
+    if _HAS_CROWNING_API:
+        # Ladder fuels were processed: a populated live midstory either lowers the crowning FSG or, outside ConPyro's
+        # sapling domain (saplings taller than 10 m or loads below 0.1 kg/m2 here), leaves it unknown; fsg stays
+        # the physical input
+        loaded = _by_plot(bawtd)['cfl_midstry'].gt(0).reindex(first.index.get_level_values('plot_id')).to_numpy()
+        gap = first['crowning_fsg'].to_numpy()
+        assert loaded.any()
+        assert (np.isnan(gap[loaded]) | (gap[loaded] < exported_fsg[loaded] - 1e-6)).all()
+        assert first['fsg'].to_numpy() == pytest.approx(exported_fsg)
+        # Forest plots whose sampled trees put no stem in the class export a zero load (an absent cohort), so they
+        # keep their crown fire predictions: the crowning gap is the input FSG
+        export = _by_plot(bawtd)
+        empty = export['surface_fuel_type'].eq('forest') & export['cfl_midstry'].eq(0)
+        rows = first.index.get_level_values('plot_id').isin(export.index[empty])
+        assert empty.sum() >= 5
+        assert np.isfinite(first.loc[rows, 'cfo_prob']).all()
+        assert first.loc[rows, 'crowning_fsg'].to_numpy() == pytest.approx(exported_fsg[rows])
+    else:
+        # Older ConPyro releases returned the ladder gap as fsg: populated midstory crowns lowered it for some plots
+        assert (first['fsg'].to_numpy() < exported_fsg - 1e-6).any()
     assert _by_plot(bawtd).loc[changed[changed].index, 'cfl_midstry'].gt(0).all()
 
 

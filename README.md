@@ -186,6 +186,7 @@ FuelAnalyst/
 |   |   |-- helper.py                Shared data helpers
 |   |   |-- plants_regen.py          Plants and regeneration
 |   |   |-- plot_attributes.py       Plot attributes
+|   |   |-- season_calendar.py       ConPyro moisture-season calendar
 |   |   |-- stand_summary_metrics.py Stand-summary metric rules (mean, mean_bawtd, CBD)
 |   |   |-- table_reader.py          Survey123 input readers (eight formats)
 |   |   |-- tree_sampling.py         Tree sampling protocols and DBH cutoffs
@@ -764,6 +765,8 @@ merge_weather_data(
 )
 ```
 
+With `add_season=True`, the merged table gets two season columns. `season` (`Spring`, `Summer`, `Fall`) follows `summer_start` and `fall_start` and drives the FBP fuel-type refinement. `conpyro_season` (`Sp`, `Sp-Su`, `Su`, `F`) follows ConPyro's own moisture-season calendar (inclusive cutoffs 31 May, 15 June, 31 August, and 31 December, so 1 September is `F`) and ignores `summer_start` and `fall_start`. A missing or invalid `wx_date` leaves `conpyro_season` blank and is logged. With `season: 'use_csv'`, `run_conpyro()` reads `conpyro_season`; a CSV merged by an earlier version, with only the three-season `season` label, still runs, because each row then takes the ConPyro season of its `wx_date`. Rows with no usable season are logged in `run_conpyro_errors.csv` and run with ConPyro's FFMC-only moisture fallback.
+
 Set `wx_merge_col_name=None` to create a Cartesian product in which every weather row is applied to every plot. Use this only when the weather table intentionally represents shared scenarios rather than plot-specific observations.
 
 #### Run ConPyro and FOFEM
@@ -820,6 +823,14 @@ Terrain adjustment of FFMC now defaults to `False`. This can change spread rate,
 fire effects on sloped plots; flat plots are effectively unaffected. Terrain effects on wind remain enabled.
 To reproduce the former default, set `conpyro.input_params.model_terrain_effects_on_ffmc=True` in the fire-model dictionary.
 Regenerate affected cached fire-model results when adopting this change.
+
+Since 0.6.0, rate of spread smoothing is off by default (`conpyro.input_params.smooth_ros=False`; set it to `True` to
+restore the former smoothing), ladder fuel processing stays off (`process_ladder=False`), and `cf_thresh=0.5` sets the
+crown fire occurrence probability at which a scenario is classed as crown fire (a number from 0 to 1, or `"use_csv"`
+to read a `cf_thresh` column row by row). Values other than 0.5 need a bundled ConPyro that accepts `cf_thresh`. For
+custom (enabled) midstory size classes, `conpyro_df.csv` keeps unknown midstory loads missing rather than zero, and
+writes zero where the sampled trees put no stem in the class, so those plots run as without ladder fuels; see
+[Technical Reference section 4.1](docs/TECHNICAL_REFERENCE.md#41-overview) for the ladder input rules.
 
 `run_conpyro()` now defaults to `sros_model='use_csv'` and
 `default_fire_modelling_dict['conpyro']['input_params']['grass_curing']=60` (percent, passed as `gcf`).

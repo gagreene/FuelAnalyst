@@ -6,12 +6,53 @@ Created on Wed Feb 12, 15:00:00 2026
 """
 __author__ = ['Gregory A. Greene']
 
+import logging
 import os
 import numpy as np
 import pandas as pd
-from typing import Union
+from typing import Optional, Union
 
 from ..components import helper
+from ..components import season_calendar
+
+logger = logging.getLogger(__name__)
+
+
+def _add_conpyro_season_column(merged_df: pd.DataFrame, plot_id_col: Optional[str] = None) -> pd.DataFrame:
+    """
+    Add a 'conpyro_season' column with the ConPyro moisture season of each weather date.
+
+    The ConPyro calendar (Sp through 31 May, Sp-Su through 15 June, Su through 31 August, and F
+    after that) is independent of the three-season calendar behind the 'season' column, which
+    refines FBP fuel types and keeps its own boundaries. A missing or invalid weather date leaves
+    the season blank and is logged once per plot.
+
+    :param merged_df: DataFrame containing merged plot and weather data, with a 'wx_date' column.
+    :param plot_id_col: Name of the plot ID column used to tag warnings for rows with an unusable
+        weather date; None logs them without a plot ID.
+    :return: DataFrame with 'conpyro_season' placed immediately after 'season' (or after
+        'wx_date' when there is no 'season' column); unchanged when 'wx_date' is absent.
+    """
+    if 'wx_date' not in merged_df.columns:
+        return merged_df
+    month_day = season_calendar.parse_month_day(merged_df['wx_date'])
+    conpyro_season = season_calendar.calc_conpyro_season(month_day)
+    invalid = conpyro_season.isna()
+    if invalid.any():
+        if plot_id_col is not None and plot_id_col in merged_df.columns:
+            plot_ids = merged_df.loc[invalid, plot_id_col].drop_duplicates().tolist()
+        else:
+            plot_ids = [None]
+        for plot_id in plot_ids:
+            logger.warning(
+                'conpyro_season is blank for rows whose wx_date is missing or not a valid YYYYMMDD date.',
+                extra={'unique_id': plot_id, 'issue_code': 'conpyro_season_invalid_wx_date'},
+            )
+    merged_df = merged_df.drop(columns=['conpyro_season'], errors='ignore')
+    anchor = 'season' if 'season' in merged_df.columns else 'wx_date'
+    position = list(merged_df.columns).index(anchor) + 1
+    merged_df.insert(position, 'conpyro_season', conpyro_season.reindex(merged_df.index).values)
+    return merged_df
 
 
 def _add_season_column(
@@ -117,7 +158,9 @@ def merge_weather_data(
     :param wx_merge_vars: Weather columns to merge, or None to use every non-ID
         weather column
     :param out_path: Path to save the merged CSV file
-    :param add_season: Whether to add a 'season' column based on 'wx_date' (default: True)
+    :param add_season: Whether to add a 'season' column based on 'wx_date' (default: True). It also adds a
+        'conpyro_season' column (Sp, Sp-Su, Su, or F) from the ConPyro moisture-season calendar, independent of
+        summer_start and fall_start, which run_conpyro() prefers when season is 'use_csv'
     :param refine_fbp_seasonally: Whether to refine FBP fuel types based on season
         (e.g., convert 'D' to 'S' for Summer) if 'fbp_fuel_type' column is present (default: True)
     :param summer_start: Integer representing the month and day (MMDD) when Summer starts (default: 615 for June 15)
@@ -233,6 +276,11 @@ def merge_weather_data(
     # Add a 'season' column based on 'wx_date' and Summer/fall start dates if requested
     if add_season or refine_fbp_seasonally:
         merged_df = _add_season_column(merged_df, summer_start, fall_start)
+
+    # With season output enabled, also write the ConPyro moisture season (Sp, Sp-Su, Su, F). It uses the shared
+    # ConPyro calendar, not summer_start/fall_start, which only drive the FBP-oriented 'season' column
+    if add_season:
+        merged_df = _add_conpyro_season_column(merged_df, plot_merge_col_name)
 
     # Refine FBP fuel types based on season
     if refine_fbp_seasonally and ('fbp_fuel_type' in merged_df.columns):

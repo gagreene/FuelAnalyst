@@ -467,7 +467,10 @@ default_fire_modelling_dict = {
                                # False; 21 is the legacy mountain pine beetle curve (it was 20 before ConPyro 0.2.0)
             'cros_model': 1,   # Options: 1, 2, 3, or string "use_csv" (assumes cros_model column in csv)
             'process_ladder': False,     # Toggle ladder fuel processing on/off
-            'smooth_ros': True,          # Toggle ROS smoothing function on/off
+            'smooth_ros': False,         # Toggle ROS smoothing function on/off (True restores the 0.5.x default)
+            'cf_thresh': 0.5,            # Crown fire occurrence probability threshold (0-1), or string "use_csv"
+                                         #     (assumes a numeric cf_thresh column in csv; blank cells use 0.5).
+                                         #     Values other than 0.5 need a ConPyro release that accepts cf_thresh
             'model_terrain_effects_on_wind': True,  # Toggle terrain (slope/aspect) effects on wind speed and direction
             'model_terrain_effects_on_ffmc': False,  # Toggle terrain (slope/aspect) effects on FFMC
             'suppress_messages': True,              # Toggle ConPyro processing messages on/off
