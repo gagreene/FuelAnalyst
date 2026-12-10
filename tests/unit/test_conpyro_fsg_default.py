@@ -58,15 +58,16 @@ def test_default_conpyro_fsg_ignores_dead_conifers_without_crown_base_height() -
 
     result, _ = _calc_stand_attributes(plot_df, tree_df, params)
 
-    # The only live conifer with a CBH sets both means (4 m), so their blend is 4 m; diluted by the dead
-    # conifer's weight, the standard mean would be 200 / 100 = 2 m and the BA-weighted mean 40 / 20 = 2 m
+    # The only live conifer with a CBH sets both means (4 m), so the CBH standard mean and the FSG blend are 4 m;
+    # diluted by the dead conifer's weight, the standard mean would be 200 / 100 = 2 m and the BA-weighted mean
+    # 40 / 20 = 2 m
     assert result.loc[0, 'conpyro_cbh_ovrstry'] == pytest.approx(4.0)
     assert result.loc[0, 'conpyro_fsg'] == pytest.approx(4.0)
 
 
 @pytest.mark.integration
-def test_default_conpyro_fsg_and_cbh_blend_the_two_live_conifer_means(tmp_path) -> None:
-    """The exported fsg and cbh_ovrstry are (mean + mean_bawtd) / 2 of the live conifer CBH, from tree-level output."""
+def test_default_conpyro_fsg_blends_and_cbh_takes_the_standard_live_conifer_mean(tmp_path) -> None:
+    """The exported fsg is (mean + mean_bawtd) / 2 and cbh_ovrstry the standard mean of live conifer CBH."""
     out_dir = tmp_path / 'out'
     fuel_analyst(str(_EXAMPLES), str(out_dir), 'Byram', gen_conpyro_df=True)
     export = pd.read_csv(out_dir / 'conpyro_df.csv', low_memory=False)
@@ -81,8 +82,9 @@ def test_default_conpyro_fsg_and_cbh_blend_the_two_live_conifer_means(tmp_path) 
     compared = expected.loc[expected.index.isin(forest)]
     assert len(compared) >= 15
     by_plot = export.set_index('plot_id')
-    for column in ('fsg', 'cbh_ovrstry'):
-        assert by_plot.loc[compared.index, column].tolist() == pytest.approx(compared.tolist(), rel=1e-9)
+    assert by_plot.loc[compared.index, 'fsg'].tolist() == pytest.approx(compared.tolist(), rel=1e-9)
+    assert by_plot.loc[compared.index, 'cbh_ovrstry'].tolist() == pytest.approx(
+        standard.loc[compared.index].tolist(), rel=1e-9)
     # The two weightings differ on most plots, so the blend is neither of them
     assert (standard.loc[compared.index] - bawtd.loc[compared.index]).abs().gt(1e-6).sum() >= 10
     # The overstory height entry keeps the BA-weighted mean

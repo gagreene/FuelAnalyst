@@ -494,10 +494,10 @@ def test_conpyro_default_midstory_bins_stay_empty() -> None:
             params[name]['metrics'] = ['mean_bawtd' if metric == 'mean_blend' and 'cbd' in name else metric]
         result, _ = _stand(_conpyro_trees(), params)
         assert result.loc['p', list(_MIDSTORY_ENTRIES)].isna().all()
-        # The default overstory entries hold every live conifer: the height BA-weighted (15 m), the CBH and the
-        # CBH-proxy FSG blended, (4.8 + 6) / 2 = 5.4 m
+        # The default overstory entries hold every live conifer: the height BA-weighted, (10 + 20) / 2 = 15 m, the
+        # CBH the standard mean, 0.8 * 4 + 0.2 * 8 = 4.8 m, and the CBH-proxy FSG blended, (4.8 + 6) / 2 = 5.4 m
         assert result.loc['p', 'conpyro_ht_ovrstry_live'] == pytest.approx(15.0)
-        assert result.loc['p', 'conpyro_cbh_ovrstry'] == pytest.approx(5.4)
+        assert result.loc['p', 'conpyro_cbh_ovrstry'] == pytest.approx(4.8)
         assert result.loc['p', 'conpyro_fsg'] == pytest.approx(5.4)
     for metric in ('min', 'max'):
         for name in _MIDSTORY_ENTRIES[:3]:
@@ -600,12 +600,15 @@ def test_custom_source_mean_is_skipped_with_one_diagnostic_beside_a_supported_al
     assert params == snapshot
 
 
-def test_default_dictionaries_keep_their_stand_headers_and_request_mean_blend_only_in_three_conpyro_entries() -> None:
+def test_default_dictionaries_keep_their_stand_headers_and_request_mean_blend_only_in_conpyro_fsg() -> None:
     params = {**deepcopy(default_stand_summary_dict), **deepcopy(default_conpyro_dict['stand_attributes'])}
-    # Only the ConPyro CBH and FSG entries default to the blend; the stand summary requests none
+    # Only the ConPyro FSG entry defaults to the blend; the two ConPyro CBH entries default to the standard mean,
+    # and the stand summary requests no blend
     blended = [name for name, entry in params.items()
                if 'mean_blend' in stand_summary_metrics.normalize_metrics(entry.get('metrics'))]
-    assert blended == ['conpyro_cbh_ovrstry', 'conpyro_cbh_midstry', 'conpyro_fsg']
+    assert blended == ['conpyro_fsg']
+    for name in ('conpyro_cbh_ovrstry', 'conpyro_cbh_midstry'):
+        assert stand_summary_metrics.normalize_metrics(params[name]['metrics']) == ['mean']
     tree_df = _conpyro_trees()
     for column in ('foliage', 'wood', 'bark'):
         tree_df[f'tree_{column}_cnbe_ha'] = 0.0
@@ -933,10 +936,12 @@ def test_opt_in_run_then_default_run_leave_configs_and_defaults_unchanged(tmp_pa
         pd.testing.assert_series_equal(frame['conpyro_cbd_ovrstry'], frame[f'stand_cbd_kgpm3_live_conifer_{suffix}'],
                                        check_names=False)
     pd.testing.assert_series_equal(opt_in['conpyro_fsg'], opt_in['stand_cbh_m_live_conifer_mean'], check_names=False)
-    # The default FSG (and overstory CBH) is the blend: the average of the two live conifer CBH means
+    # The default FSG is the blend, the average of the two live conifer CBH means; the default overstory CBH is
+    # the standard mean
     blend = (default['stand_cbh_m_live_conifer_mean'] + default['stand_cbh_m_live_conifer_mean_bawtd']) / 2
-    for name in ('conpyro_fsg', 'conpyro_cbh_ovrstry'):
-        pd.testing.assert_series_equal(default[name], blend, check_names=False)
+    pd.testing.assert_series_equal(default['conpyro_fsg'], blend, check_names=False)
+    pd.testing.assert_series_equal(default['conpyro_cbh_ovrstry'], default['stand_cbh_m_live_conifer_mean'],
+                                   check_names=False)
     assert not opt_in['conpyro_cbd_ovrstry'].equals(default['conpyro_cbd_ovrstry'])
     assert not opt_in['conpyro_fsg'].equals(default['conpyro_fsg'])
 

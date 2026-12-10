@@ -325,7 +325,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # This is the default (options: see above)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_blend'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
+            'metrics': ['mean'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, float('inf')]  # All trees
@@ -336,7 +336,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # This is the default (options: see above)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_blend'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
+            'metrics': ['mean'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, 0]  # Midstory trees excluded

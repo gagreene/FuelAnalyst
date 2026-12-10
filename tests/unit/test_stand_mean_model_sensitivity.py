@@ -1,8 +1,8 @@
 """The standard (per-stem) and BA-weighted stand means must reach the real vendored ConPyro through the model inputs.
 
 Each test runs fuel_analyst() on the same Survey123 data with ConPyro stand-attribute entries that differ only in
-their metric ('mean', 'mean_bawtd', or, for the CBH and FSG entries, their default 'mean_blend'), checks that the
-conpyro_df.csv exports differ only in the targeted column, refreshes the same weather scenarios from each export, and
+their metric ('mean', 'mean_bawtd', or 'mean_blend', the FSG default; the CBH entries default to 'mean'), checks
+that the conpyro_df.csv exports differ only in the targeted column, refreshes the same weather scenarios from each export, and
 runs run_conpyro() on each. The vendored ConPyro revision,
 the crown spread model (1), the crown fire initiation model (5), and smooth_ros are the same for both runs of a pair.
 
@@ -66,7 +66,7 @@ _SAPLING = {'species': 'FDI', 'count': 25, 'dbh': 3.0, 'ht': 3.0, 'cbh': 1.0}
 _SAPLING_DBH_LIMIT = 7.5
 _LADDER = {
     # The input FSG is pinned to the BA-weighted CBH of all live conifers (saplings included), which stays above the
-    # sapling ladder gap; the default blend gives the 25 saplings enough weight to put it below that gap
+    # sapling ladder gap; the default FSG blend gives the 25 saplings enough weight to put it below that gap
     'conpyro_fsg': {'metrics': ['mean_bawtd']},
     'conpyro_cbh_ovrstry': {'classes': {'dbh': [_SAPLING_DBH_LIMIT, float('inf')]}},
     'conpyro_cbh_midstry': {'classes': {'dbh': [0, _SAPLING_DBH_LIMIT]}},
@@ -90,7 +90,8 @@ def _metric(entry_changes: dict, name: str, metric: str) -> dict:
 
 
 _CONFIGS = {
-    # Default metrics: the CBH and FSG entries blend the two means, the height and CBD entries are BA-weighted
+    # Default metrics: the FSG entry blends the two means, the CBH entries take the standard mean, and the height
+    # and CBD entries are BA-weighted
     'base': ('example', _BASE),
     'fsg_bawtd': ('example', _metric(_BASE, 'conpyro_fsg', 'mean_bawtd')),
     'fsg_mean': ('example', _metric(_BASE, 'conpyro_fsg', 'mean')),
@@ -100,9 +101,9 @@ _CONFIGS = {
     'tree_fsg_bawtd': ('tree_fsg', {'conpyro_fsg': {'att_source': 'fsg', 'metrics': ['mean_bawtd']}}),
     'tree_fsg_mean': ('tree_fsg', {'conpyro_fsg': {'att_source': 'fsg', 'metrics': ['mean']}}),
     'ladder_bawtd': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean_bawtd')),
-    'ladder_mean': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean')),
-    # Default overstory CBH metric (the blend)
-    'ladder_blend': ('ladder', _LADDER),
+    # Default overstory CBH metric (the standard mean)
+    'ladder_mean': ('ladder', _LADDER),
+    'ladder_blend': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean_blend')),
 }
 
 
@@ -378,7 +379,9 @@ def exports(tmp_path_factory):
 
 @pytest.mark.slow
 def test_cbh_mean_moves_the_sapling_ladder_gap_only_with_ladder_processing(exports, run_conpyro_module, tmp_path):
-    """The overstory CBH weighting sets the limiting sapling ladder gap; the input FSG is the same for both runs."""
+    """The overstory CBH weighting sets the limiting sapling ladder gap; the input FSG is the same for all runs."""
+    # ladder_mean leaves the overstory CBH at its default metric, the standard mean
+    assert pipeline.default_conpyro_dict['stand_attributes']['conpyro_cbh_ovrstry']['metrics'] == ['mean']
     (bawtd, trees), (mean, _), (blend, _) = exports('ladder_bawtd'), exports('ladder_mean'), exports('ladder_blend')
     assert _differing_columns(bawtd, mean) == ['cbh_ovrstry']
     assert _differing_columns(bawtd, blend) == ['cbh_ovrstry']
@@ -398,7 +401,7 @@ def test_cbh_mean_moves_the_sapling_ladder_gap_only_with_ladder_processing(expor
     crown_midpoint = _SAPLING['cbh'] + (_SAPLING['ht'] - _SAPLING['cbh']) / 2
     overstory_cbh = {label: _expected_mean(trees, 'tree_cbh', weight, lower=_SAPLING_DBH_LIMIT)[_LADDER_PLOT]
                      for label, weight in (('bawtd', 'tree_ba_ha'), ('mean', 'tree_dens_ha'))}
-    # The default blend is the average of the two overstory CBH means
+    # The blend is the average of the two overstory CBH means
     overstory_cbh['blend'] = (overstory_cbh['bawtd'] + overstory_cbh['mean']) / 2
     expected_fsg = {}
     for label, export in (('bawtd', bawtd), ('mean', mean), ('blend', blend)):

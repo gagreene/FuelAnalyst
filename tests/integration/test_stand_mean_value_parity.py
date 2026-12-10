@@ -10,12 +10,13 @@ commit is unavailable (for example a shallow clone).
 Both revisions run in separate interpreters on identical example inputs (default dictionaries,
 every optional writer enabled), each with its own vendored ConPyro copy. The current-code run
 sets the three ConPyro entries conpyro_cbh_ovrstry, conpyro_cbh_midstry, and conpyro_fsg to
-``mean_bawtd`` (their default is now ``mean_blend``) so ``conpyro_df.csv`` stays byte-comparable
-with the base, where ``mean`` was the BA-weighted mean. The 110 previous BA-weighted series must
+``mean_bawtd`` (their defaults are now ``mean``, ``mean``, and ``mean_blend``) so
+``conpyro_df.csv`` stays byte-comparable with the base, where ``mean`` was the BA-weighted mean. The 110 previous BA-weighted series must
 reappear unchanged under their ``_mean_bawtd`` names, the 72 reused ``cbh``/``dcbh``/``fsg``
 ``*_mean`` names become per-stem means, and every other output must be unchanged. A third run
 with the default dictionaries checks that the new ConPyro defaults change only ``cbh_ovrstry``
-and ``fsg`` in ``conpyro_df.csv``, to the average of the per-stem and BA-weighted means.
+and ``fsg`` in ``conpyro_df.csv``: ``cbh_ovrstry`` to the per-stem mean and ``fsg`` to the average
+of the per-stem and BA-weighted means.
 """
 from collections import Counter
 from pathlib import Path
@@ -181,7 +182,7 @@ def parity_dirs(tmp_path_factory):
 @pytest.fixture(scope='module')
 def default_out_dir(parity_dirs):
     """
-    Run the current code with the default dictionaries (ConPyro CBH and FSG entries use mean_blend).
+    Run the current code with the default dictionaries (ConPyro CBH entries use mean, FSG uses mean_blend).
 
     :param parity_dirs: Output and source directories of the base and pinned current runs.
     :return: Output directory of the default-dictionary run of the current code.
@@ -196,8 +197,8 @@ def default_out_dir(parity_dirs):
 
 @pytest.mark.integration
 @pytest.mark.slow
-def test_default_conpyro_blend_changes_only_cbh_ovrstry_and_fsg(parity_dirs, default_out_dir):
-    """The mean_blend defaults change conpyro_df.csv only in cbh_ovrstry and fsg, to the mean of both means."""
+def test_default_conpyro_means_change_only_cbh_ovrstry_and_fsg(parity_dirs, default_out_dir):
+    """The defaults change conpyro_df.csv only in cbh_ovrstry (per-stem mean) and fsg (blend of both means)."""
     _, out_new, _, _ = parity_dirs
     pinned = _read_text(out_new / 'conpyro_df.csv')
     default = _read_text(default_out_dir / 'conpyro_df.csv')
@@ -206,17 +207,20 @@ def test_default_conpyro_blend_changes_only_cbh_ovrstry_and_fsg(parity_dirs, def
     differing = [c for c in pinned.columns if not pinned[c].equals(default[c])]
     assert differing == ['cbh_ovrstry', 'fsg']
 
-    # Both entries summarize all live conifers: blend = (per-stem mean + BA-weighted mean) / 2.
+    # Both entries summarize all live conifers: cbh_ovrstry = per-stem mean, and
+    # fsg = blend = (per-stem mean + BA-weighted mean) / 2.
     master = _read_numeric(default_out_dir / 'master_fuel_df.csv').loc[default.index]
-    expected = (master['stand_cbh_m_live_conifer_mean'] + master['stand_cbh_m_live_conifer_mean_bawtd']) / 2
+    standard = master['stand_cbh_m_live_conifer_mean']
+    blend = (standard + master['stand_cbh_m_live_conifer_mean_bawtd']) / 2
     # conpyro_df.csv writes 0 where a plot has no live conifer with a crown base height.
-    expected = expected.fillna(0)
     default_num = _read_numeric(default_out_dir / 'conpyro_df.csv').loc[default.index]
-    for name in ('cbh_ovrstry', 'fsg'):
-        pd.testing.assert_series_equal(default_num[name], expected, check_names=False, rtol=1e-9)
-    # The blend really differs from the BA-weighted mean somewhere.
+    pd.testing.assert_series_equal(default_num['cbh_ovrstry'], standard.fillna(0), check_names=False, rtol=1e-9)
+    pd.testing.assert_series_equal(default_num['fsg'], blend.fillna(0), check_names=False, rtol=1e-9)
+    # Both really differ from the BA-weighted mean somewhere, and from each other.
     pinned_num = _read_numeric(out_new / 'conpyro_df.csv').loc[default.index]
-    assert (default_num['cbh_ovrstry'] - pinned_num['cbh_ovrstry']).abs().max() > 0
+    for name in ('cbh_ovrstry', 'fsg'):
+        assert (default_num[name] - pinned_num[name]).abs().max() > 0
+    assert (default_num['cbh_ovrstry'] - default_num['fsg']).abs().max() > 0
 
 
 @pytest.mark.integration

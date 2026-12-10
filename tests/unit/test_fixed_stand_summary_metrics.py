@@ -97,17 +97,20 @@ def test_default_conpyro_entries_pass_unchanged() -> None:
     assert all(result[name] is entries[name] for name in entries)
 
 
-def test_default_dictionaries_request_mean_blend_only_in_three_conpyro_entries() -> None:
+def test_default_dictionaries_request_mean_blend_only_in_conpyro_fsg() -> None:
     entries = {**default_stand_summary_dict, **default_conpyro_dict['stand_attributes'],
                **default_fofem_consume_dict['canopy_fuels']}
-    blended = ['conpyro_cbh_ovrstry', 'conpyro_cbh_midstry', 'conpyro_fsg']
 
-    assert [name for name, entry in entries.items() if 'mean_blend' in (entry.get('metrics') or [])] == blended
-    for name in blended:
-        assert default_conpyro_dict['stand_attributes'][name]['metrics'] == ['mean_blend']
+    assert [name for name, entry in entries.items() if 'mean_blend' in (entry.get('metrics') or [])] == [
+        'conpyro_fsg']
+    assert default_conpyro_dict['stand_attributes']['conpyro_fsg']['metrics'] == ['mean_blend']
+    # The two CBH entries use the standard (per-stem) mean
+    standard = ['conpyro_cbh_ovrstry', 'conpyro_cbh_midstry']
+    for name in standard:
+        assert default_conpyro_dict['stand_attributes'][name]['metrics'] == ['mean']
     # The three height entries and both CBD entries stay BA-weighted
     for name in [*_SINGLE_METRIC_ENTRIES, 'conpyro_cbd_ovrstry', 'conpyro_cbd_midstry']:
-        if name not in blended:
+        if name not in [*standard, 'conpyro_fsg']:
             assert default_conpyro_dict['stand_attributes'][name]['metrics'] == ['mean_bawtd']
 
 
