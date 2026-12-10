@@ -6,11 +6,12 @@ Two trees used throughout have equal basal area per hectare:
 - tree A: DBH 10 cm, 100 stems/ha -> BA/ha = 100 * pi * (10 / 200)^2 = 0.25 pi m2/ha
 - tree B: DBH 20 cm,  25 stems/ha -> BA/ha =  25 * pi * (20 / 200)^2 = 0.25 pi m2/ha
 
-so for values a (tree A) and b (tree B), the standard mean is (100 a + 25 b) / 125 = 0.8 a + 0.2 b and
-the BA-weighted mean is (a + b) / 2.
+so for values a (tree A) and b (tree B), the standard mean is (100 a + 25 b) / 125 = 0.8 a + 0.2 b,
+the BA-weighted mean is (a + b) / 2, and their blend (mean + mean_bawtd) / 2 is 0.65 a + 0.35 b.
 """
 
 from copy import deepcopy
+import hashlib
 import logging
 from pathlib import Path
 import shutil
@@ -50,15 +51,15 @@ _MIDSTORY_ENTRIES = (
 # Hand-derived results of the _conpyro_trees() fixture (see that helper) for each metric
 _CONPYRO_EXPECTED = {
     # live conifers: heights 10 (A) and 20 (B)
-    'conpyro_ht_ovrstry_live': {'min': 10.0, 'max': 20.0, 'mean': 12.0, 'mean_bawtd': 15.0},
-    'conpyro_ht_midstry_live': {'min': 10.0, 'max': 20.0, 'mean': 12.0, 'mean_bawtd': 15.0},
+    'conpyro_ht_ovrstry_live': {'min': 10.0, 'max': 20.0, 'mean': 12.0, 'mean_bawtd': 15.0, 'mean_blend': 13.5},
+    'conpyro_ht_midstry_live': {'min': 10.0, 'max': 20.0, 'mean': 12.0, 'mean_bawtd': 15.0, 'mean_blend': 13.5},
     # dead conifers: heights 6 (A-sized) and 12 (B-sized)
-    'conpyro_ht_midstry_dead': {'min': 6.0, 'max': 12.0, 'mean': 7.2, 'mean_bawtd': 9.0},
+    'conpyro_ht_midstry_dead': {'min': 6.0, 'max': 12.0, 'mean': 7.2, 'mean_bawtd': 9.0, 'mean_blend': 8.1},
     # live conifers: CBH 4 (A) and 8 (B)
-    'conpyro_cbh_ovrstry': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0},
-    'conpyro_cbh_midstry': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0},
+    'conpyro_cbh_ovrstry': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0, 'mean_blend': 5.4},
+    'conpyro_cbh_midstry': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0, 'mean_blend': 5.4},
     # default conpyro_fsg uses the CBH of live conifers
-    'conpyro_fsg': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0},
+    'conpyro_fsg': {'min': 4.0, 'max': 8.0, 'mean': 4.8, 'mean_bawtd': 6.0, 'mean_blend': 5.4},
 }
 
 
@@ -250,14 +251,14 @@ def _write_trees_form(tmp_path: Path, plots: dict) -> Path:
     return target
 
 
-def test_all_seven_weighted_sources_accept_both_metrics_in_one_entry() -> None:
-    # Values 4 (tree A) and 8 (tree B): standard 0.8 * 4 + 0.2 * 8 = 4.8, BA-weighted 6
+def test_all_seven_weighted_sources_accept_every_mean_metric_in_one_entry() -> None:
+    # Values 4 (tree A) and 8 (tree B): standard 0.8 * 4 + 0.2 * 8 = 4.8, BA-weighted 6, blend (4.8 + 6) / 2 = 5.4
     rows = [{'ParentGlobalID': 'p', 'tree_dbh': 10.0, 'tree_dens_ha': 100.0},
             {'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': 25.0}]
     for row, value in zip(rows, (4.0, 8.0)):
         row.update({f'tree_{att}': value for att in _WEIGHTED})
-    params = {('crown_depth' if att == 'crwn_dpth' else att): _entry(att, ['min', 'max', 'mean', 'mean_bawtd'])
-              for att in _WEIGHTED}
+    params = {('crown_depth' if att == 'crwn_dpth' else att):
+              _entry(att, ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend']) for att in _WEIGHTED}
 
     result, columns = _stand(_tree_df(rows), params)
 
@@ -266,7 +267,8 @@ def test_all_seven_weighted_sources_accept_both_metrics_in_one_entry() -> None:
         assert result.loc['p', f'stand_{name}_m_max'] == pytest.approx(8.0)
         assert result.loc['p', f'stand_{name}_m_mean'] == pytest.approx(4.8)
         assert result.loc['p', f'stand_{name}_m_mean_bawtd'] == pytest.approx(6.0)
-    assert len(columns) == 4 * len(_WEIGHTED)
+        assert result.loc['p', f'stand_{name}_m_mean_blend'] == pytest.approx(5.4)
+    assert len(columns) == 5 * len(_WEIGHTED)
 
 
 def test_cbd_all_invalid_request_through_direct_process_trees_warns_once(tmp_path, caplog) -> None:
@@ -353,6 +355,29 @@ def test_cbd_population_sums_all_load_but_averages_only_known_depths() -> None:
     assert columns == ['stand_cbd_kgpm3_mean', 'stand_cbd_kgpm3_mean_bawtd']
     assert result.loc['p', 'stand_cbd_kgpm3_mean'] == pytest.approx(0.6 / 4.8)  # 0.125 kg/m3
     assert result.loc['p', 'stand_cbd_kgpm3_mean_bawtd'] == pytest.approx(0.6 / 6.0)  # 0.100 kg/m3
+
+
+@pytest.mark.parametrize(('requested', 'kept'), [
+    (['mean_blend'], ['mean_bawtd']),
+    (['mean', 'mean_blend'], ['mean']),
+    (['mean_blend', 'mean_bawtd', 'mean'], ['mean_bawtd', 'mean']),
+])
+def test_cbd_rejects_mean_blend_with_one_warning(caplog, requested, kept) -> None:
+    params = {'cbd': _entry('cbd', requested, units='kgpm3')}
+    snapshot = deepcopy(params)
+    caplog.set_level(logging.WARNING)
+
+    assert _enforce_fixed_stand_summary_metrics(params)['cbd']['metrics'] == kept
+    assert len(_issues(caplog, 'fixed_metrics_overridden')) == 1
+    caplog.clear()
+    result, columns = _stand(_tree_df(_cbd_trees()), params)
+
+    assert columns == [f'stand_cbd_kgpm3_{metric}' for metric in kept]
+    expected = {'mean': 0.125, 'mean_bawtd': 0.100}
+    for metric in kept:
+        assert result.loc['p', f'stand_cbd_kgpm3_{metric}'] == pytest.approx(expected[metric])
+    assert len(_issues(caplog, 'fixed_metrics_overridden')) == 1
+    assert params == snapshot
 
 
 def test_cbd_renamed_entry_with_an_invalid_request_keeps_the_ba_weighted_value(caplog) -> None:
@@ -445,7 +470,8 @@ def test_conpyro_cbd_entries_accept_each_mean(caplog, name, metric, expected) ->
 
 @pytest.mark.parametrize('name', _CONPYRO_CBD_ENTRIES)
 @pytest.mark.parametrize(('requested', 'warned'), [
-    (['mean', 'mean_bawtd'], True), (['sum'], True), (['max'], True), ([], False), (None, False),
+    (['mean', 'mean_bawtd'], True), (['sum'], True), (['max'], True), (['mean_blend'], True), ([], False),
+    (None, False),
 ])
 def test_conpyro_cbd_entries_fall_back_to_ba_weighted(caplog, name, requested, warned) -> None:
     params = {name: {**_populated(name, 'mean'), 'metrics': requested}}
@@ -462,14 +488,17 @@ def test_conpyro_default_midstory_bins_stay_empty() -> None:
     params = deepcopy(default_conpyro_dict['stand_attributes'])
     snapshot = deepcopy(params)
 
-    for metric in ('mean', 'mean_bawtd'):
+    for metric in ('mean', 'mean_bawtd', 'mean_blend'):
         for name in _MIDSTORY_ENTRIES:
-            params[name]['metrics'] = [metric]
+            # The CBD entry accepts only the two means
+            params[name]['metrics'] = ['mean_bawtd' if metric == 'mean_blend' and 'cbd' in name else metric]
         result, _ = _stand(_conpyro_trees(), params)
         assert result.loc['p', list(_MIDSTORY_ENTRIES)].isna().all()
-        # The default overstory entries hold every live conifer, BA-weighted
-        for name in ('conpyro_ht_ovrstry_live', 'conpyro_cbh_ovrstry', 'conpyro_fsg'):
-            assert result.loc['p', name] == pytest.approx(_CONPYRO_EXPECTED[name]['mean_bawtd'])
+        # The default overstory entries hold every live conifer: the height BA-weighted, (10 + 20) / 2 = 15 m, the
+        # CBH the standard mean, 0.8 * 4 + 0.2 * 8 = 4.8 m, and the CBH-proxy FSG blended, (4.8 + 6) / 2 = 5.4 m
+        assert result.loc['p', 'conpyro_ht_ovrstry_live'] == pytest.approx(15.0)
+        assert result.loc['p', 'conpyro_cbh_ovrstry'] == pytest.approx(4.8)
+        assert result.loc['p', 'conpyro_fsg'] == pytest.approx(5.4)
     for metric in ('min', 'max'):
         for name in _MIDSTORY_ENTRIES[:3]:
             params[name]['metrics'] = [metric]
@@ -492,7 +521,7 @@ def test_conpyro_fixed_name_entry_keeps_the_last_class_value() -> None:
 
 
 @pytest.mark.parametrize('name', _SIX_CONPYRO_ENTRIES)
-@pytest.mark.parametrize('metric', ['min', 'max', 'mean', 'mean_bawtd'])
+@pytest.mark.parametrize('metric', ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend'])
 def test_conpyro_six_entries_accept_each_metric(caplog, name, metric) -> None:
     params = {name: _populated(name, metric)}
     caplog.set_level(logging.WARNING)
@@ -532,8 +561,9 @@ def test_custom_fixed_name_source_without_means_is_rejected_before_processing_wi
     assert summary == snapshot
 
 
-def test_custom_fixed_name_source_without_means_raises(caplog) -> None:
-    params = {'model_dbh': _entry('dbh', ['mean'], units='cm', override=True)}
+@pytest.mark.parametrize('metric', ['mean', 'mean_bawtd', 'mean_blend'])
+def test_custom_fixed_name_source_without_means_raises(caplog, metric) -> None:
+    params = {'model_dbh': _entry('dbh', [metric], units='cm', override=True)}
     caplog.set_level(logging.WARNING)
 
     with pytest.raises(stand_summary_metrics.StandSummaryMetricError):
@@ -542,7 +572,7 @@ def test_custom_fixed_name_source_without_means_raises(caplog) -> None:
     assert len(_issues(caplog, 'model_field_metric_unsupported')) == 1
 
 
-@pytest.mark.parametrize('metric', ['mean', 'mean_bawtd'])
+@pytest.mark.parametrize('metric', ['mean', 'mean_bawtd', 'mean_blend'])
 def test_custom_source_mean_is_skipped_with_one_diagnostic_beside_a_supported_alias(caplog, metric) -> None:
     params = {
         'dbh_stats': _entry('dbh', ['max', metric], summary=('total', 'live', 'conifer'), permutation='all',
@@ -559,13 +589,39 @@ def test_custom_source_mean_is_skipped_with_one_diagnostic_beside_a_supported_al
     assert result.loc['p', 'stand_dbh_stats_cm_max'] == pytest.approx(20.0)
     # All five trees: heights 10, 20, 6, 12, 30 at 100, 25, 100, 25, 100 stems/ha; BA/ha 0.25, 0.25, 0.25,
     # 0.25 and 0.5625 pi
-    expected = {'mean': (1000 + 500 + 600 + 300 + 3000) / 350,
-                'mean_bawtd': (0.25 * (10 + 20 + 6 + 12) + 0.5625 * 30) / 1.5625}[metric]
+    means = {'mean': (1000 + 500 + 600 + 300 + 3000) / 350,
+             'mean_bawtd': (0.25 * (10 + 20 + 6 + 12) + 0.5625 * 30) / 1.5625}
+    means['mean_blend'] = (means['mean'] + means['mean_bawtd']) / 2
+    expected = means[metric]
     assert result.loc['p', 'stand_height_alias_m_max'] == pytest.approx(30.0)
     assert result.loc['p', f'stand_height_alias_m_{metric}'] == pytest.approx(expected)
     issues = _issues(caplog, 'unsupported_stand_metric')
     assert len(issues) == 1 and 'dbh_stats' in issues[0].getMessage()
     assert params == snapshot
+
+
+def test_default_dictionaries_keep_their_stand_headers_and_request_mean_blend_only_in_conpyro_fsg() -> None:
+    params = {**deepcopy(default_stand_summary_dict), **deepcopy(default_conpyro_dict['stand_attributes'])}
+    # Only the ConPyro FSG entry defaults to the blend; the two ConPyro CBH entries default to the standard mean,
+    # and the stand summary requests no blend
+    blended = [name for name, entry in params.items()
+               if 'mean_blend' in stand_summary_metrics.normalize_metrics(entry.get('metrics'))]
+    assert blended == ['conpyro_fsg']
+    for name in ('conpyro_cbh_ovrstry', 'conpyro_cbh_midstry'):
+        assert stand_summary_metrics.normalize_metrics(params[name]['metrics']) == ['mean']
+    tree_df = _conpyro_trees()
+    for column in ('foliage', 'wood', 'bark'):
+        tree_df[f'tree_{column}_cnbe_ha'] = 0.0
+    tree_df[['tree_foliage_fofem', 'tree_branches_fofem']] = 0.0
+
+    _, columns = _stand(tree_df, params)
+
+    # Recorded from the defaults at 65fd882, before mean_blend existed: 534 headers in this order. The blended
+    # ConPyro entries write fixed-name columns that do not carry their metric, so the headers are unchanged
+    assert not any(column.endswith('_mean_blend') for column in columns)
+    assert len(columns) == 534
+    assert hashlib.sha256('\n'.join(columns).encode()).hexdigest() == (
+        'a303afbb2a07b614b18b92cc9f4a045c27e766293d6efe3636ffc5c3728bbb27')
 
 
 def test_dbh_classes_split_at_lower_inclusive_boundaries_and_skip_trees_outside_the_bin() -> None:
@@ -709,7 +765,8 @@ def test_enforcement_keeps_an_extreme_from_a_custom_model_source(caplog) -> None
 
 
 @pytest.mark.parametrize(('name', 'requested'), [
-    ('conpyro_fsg', ['mean_bawtd']), ('conpyro_fsg', ['mean']), ('conpyro_cbd_ovrstry', ['mean_bawtd']),
+    ('conpyro_fsg', ['mean_bawtd']), ('conpyro_fsg', ['mean']), ('conpyro_fsg', ['mean_blend']),
+    ('conpyro_cbd_ovrstry', ['mean_bawtd']), ('conpyro_cbd_ovrstry', ['mean_blend']),
 ])
 def test_enforcement_rejects_a_model_entry_whose_source_cannot_supply_a_mean(caplog, name, requested) -> None:
     params = {name: {**_populated(name, 'mean'), 'att_source': 'dbh', 'metrics': requested}}
@@ -730,14 +787,15 @@ def test_excluded_plot_and_invalid_dbh_records_through_process_trees(tmp_path) -
         'invalid_dbh': {'trees': [(20.0, 20.0, 10.0, 'FDI'), (0.0, 30.0, 10.0, 'FDI'), (np.nan, 40.0, 10.0, 'FDI')]},
     }
     form = _write_trees_form(tmp_path, plots)
-    params = {'ht': _entry('ht', ['mean', 'mean_bawtd'])}
+    params = {'ht': _entry('ht', ['mean', 'mean_bawtd', 'mean_blend'])}
 
     result, _, master = trees.process_trees(str(form), str(tmp_path / 'out'), 'Byram', params, False)
     result = result.set_index('GlobalID')
 
     assert result.loc['worked', 'stand_ht_m_mean'] == pytest.approx(108 / 29)
     assert result.loc['worked', 'stand_ht_m_mean_bawtd'] == pytest.approx(381 / 28)
-    assert result.loc['excluded', ['stand_ht_m_mean', 'stand_ht_m_mean_bawtd']].isna().all()
+    assert result.loc['worked', 'stand_ht_m_mean_blend'] == pytest.approx((108 / 29 + 381 / 28) / 2)
+    assert result.loc['excluded', ['stand_ht_m_mean', 'stand_ht_m_mean_bawtd', 'stand_ht_m_mean_blend']].isna().all()
     # The invalid records keep zero density after validation and add no weight to either mean
     invalid_id = result.loc['invalid_dbh', 'unique_id']
     invalid_trees = master.loc[master['unique_id'].eq(invalid_id)].sort_values('ht')
@@ -745,6 +803,7 @@ def test_excluded_plot_and_invalid_dbh_records_through_process_trees(tmp_path) -
     assert invalid_trees['dens_ha'].tolist() == [25.0, 0.0, 0.0]
     assert result.loc['invalid_dbh', 'stand_ht_m_mean'] == pytest.approx(20.0)
     assert result.loc['invalid_dbh', 'stand_ht_m_mean_bawtd'] == pytest.approx(20.0)
+    assert result.loc['invalid_dbh', 'stand_ht_m_mean_blend'] == pytest.approx(20.0)
 
 
 @pytest.mark.parametrize(('burned_plot_ids', 'flame', 'intensity_share'), [
@@ -759,14 +818,18 @@ def test_fire_attribute_means_follow_burned_plot_rules(burned_plot_ids, flame, i
         for plot in ('burned', 'unburned') for dbh, dens, char in ((10.0, 100.0, 1.0), (20.0, 25.0, np.nan))
     ])
     tree_df = _calc_tree_fire_attributes(tree_df, 'Byram', burned_plot_ids)
-    params = {att: _entry(att, ['mean', 'mean_bawtd'], units=units)
+    params = {att: _entry(att, ['mean', 'mean_bawtd', 'mean_blend'], units=units)
               for att, units in (('flame_length', 'm'), ('fire_intensity', 'kWpm'))}
+    # The blend averages the two means
+    flame = {**flame, 'mean_blend': (flame['mean'] + flame['mean_bawtd']) / 2}
+    intensity_share = {**intensity_share,
+                       'mean_blend': (intensity_share['mean'] + intensity_share['mean_bawtd']) / 2}
 
     result, _ = _stand(tree_df, params, ('burned', 'unburned'))
 
     # Byram (1959): I = (L / 0.0775)^(1 / 0.46) for tree A's 1.8 m flame length
     intensity_a = (1.8 / 0.0775) ** (1 / 0.46)
-    for metric in ('mean', 'mean_bawtd'):
+    for metric in ('mean', 'mean_bawtd', 'mean_blend'):
         assert result.loc['burned', f'stand_flame_length_m_{metric}'] == pytest.approx(flame[metric])
         assert result.loc['burned', f'stand_fire_intensity_kWpm_{metric}'] == pytest.approx(
             intensity_share[metric] * intensity_a)
@@ -778,6 +841,69 @@ def test_fire_attribute_means_follow_burned_plot_rules(burned_plot_ids, flame, i
 
 
 @pytest.mark.integration
+def test_mean_blend_is_missing_when_either_mean_is_missing() -> None:
+    rows = [
+        # Both means 4.8 and 6: blend 5.4
+        {'ParentGlobalID': 'both', 'tree_dbh': 10.0, 'tree_dens_ha': 100.0, 'tree_ht': 4.0},
+        {'ParentGlobalID': 'both', 'tree_dbh': 20.0, 'tree_dens_ha': 25.0, 'tree_ht': 8.0},
+        # No DBH, so no BA: the standard mean is 4 but the BA-weighted mean is missing
+        {'ParentGlobalID': 'no_ba', 'tree_dbh': np.nan, 'tree_dens_ha': 100.0, 'tree_ht': 4.0},
+        # Density missing but BA set: the BA-weighted mean is 8 but the standard mean is missing
+        {'ParentGlobalID': 'no_dens', 'tree_dbh': 20.0, 'tree_dens_ha': np.nan, 'tree_ht': 8.0},
+        # No tree has a value: both means missing
+        {'ParentGlobalID': 'unvalued', 'tree_dbh': 10.0, 'tree_dens_ha': 100.0},
+    ]
+    tree_df = _tree_df(rows)
+    tree_df.loc[tree_df['ParentGlobalID'].eq('no_dens'), 'tree_ba_ha'] = 0.25 * np.pi
+    params = {'ht': _entry('ht', ['mean', 'mean_bawtd', 'mean_blend'])}
+
+    result, columns = _stand(tree_df, params, ('both', 'no_ba', 'no_dens', 'unvalued', 'no_trees'))
+
+    assert columns == ['stand_ht_m_mean', 'stand_ht_m_mean_bawtd', 'stand_ht_m_mean_blend']
+    assert result.loc['both', 'stand_ht_m_mean_blend'] == pytest.approx(5.4)
+    assert result.loc['no_ba', 'stand_ht_m_mean'] == pytest.approx(4.0)
+    assert np.isnan(result.loc['no_ba', 'stand_ht_m_mean_bawtd'])
+    assert result.loc['no_dens', 'stand_ht_m_mean_bawtd'] == pytest.approx(8.0)
+    assert np.isnan(result.loc['no_dens', 'stand_ht_m_mean'])
+    for plot in ('no_ba', 'no_dens', 'unvalued', 'no_trees'):
+        assert np.isnan(result.loc[plot, 'stand_ht_m_mean_blend'])
+
+
+def test_mean_blend_follows_the_retained_dead_stem_mask_and_leaves_configs_unchanged(caplog) -> None:
+    live = [
+        {'tree_dbh': 10.0, 'tree_dens_ha': 100.0, 'tree_ht': 10.0},
+        {'tree_dbh': 20.0, 'tree_dens_ha': 25.0, 'tree_ht': 20.0},
+    ]
+    rows = [{'ParentGlobalID': 'p', **tree} for tree in live]
+    # Retained dead stem whose expansion failed: its unknown product masks the subsets that hold it
+    rows.append({'ParentGlobalID': 'p', 'tree_dbh': 20.0, 'tree_dens_ha': np.nan, 'tree_ht': 15.0,
+                 'tree_status': 'D', '_retained_dead_tree': True})
+    tree_df = _tree_df(rows)
+    tree_df['_retained_dead_tree'] = tree_df['_retained_dead_tree'].fillna(False).astype(bool)
+    params = {
+        'ht': _entry('ht', ['max', 'mean_blend'], summary=('total', 'live', 'dead')),
+        'conpyro_ht_ovrstry_live': _populated('conpyro_ht_ovrstry_live', 'mean_blend'),
+    }
+    snapshot = deepcopy(params)
+    module_defaults = (default_stand_summary_dict, default_conpyro_dict)
+    module_snapshot = deepcopy(module_defaults)
+    caplog.set_level(logging.WARNING)
+
+    assert _enforce_fixed_stand_summary_metrics(params) == params
+    result, columns = _stand(tree_df, params)
+
+    assert columns == ['stand_ht_m_max', 'stand_ht_m_mean_blend', 'stand_ht_m_live_max',
+                       'stand_ht_m_live_mean_blend', 'stand_ht_m_dead_max', 'stand_ht_m_dead_mean_blend',
+                       'conpyro_ht_ovrstry_live']
+    assert result.loc['p', ['stand_ht_m_mean_blend', 'stand_ht_m_dead_mean_blend']].isna().all()
+    # Live: standard (1000 + 500) / 125 = 12, BA-weighted (10 + 20) / 2 = 15
+    assert result.loc['p', 'stand_ht_m_live_mean_blend'] == pytest.approx(13.5)
+    assert result.loc['p', 'conpyro_ht_ovrstry_live'] == pytest.approx(13.5)
+    assert not caplog.records
+    assert params == snapshot
+    assert deepcopy(module_defaults) == module_snapshot
+
+
 def test_opt_in_run_then_default_run_leave_configs_and_defaults_unchanged(tmp_path, caplog) -> None:
     source = tmp_path / 'inputs'
     shutil.copytree(_EXAMPLE_DATA, source)
@@ -809,9 +935,15 @@ def test_opt_in_run_then_default_run_leave_configs_and_defaults_unchanged(tmp_pa
     for frame, suffix in ((opt_in, 'mean'), (default, 'mean_bawtd')):
         pd.testing.assert_series_equal(frame['conpyro_cbd_ovrstry'], frame[f'stand_cbd_kgpm3_live_conifer_{suffix}'],
                                        check_names=False)
-        pd.testing.assert_series_equal(frame['conpyro_fsg'], frame[f'stand_cbh_m_live_conifer_{suffix}'],
-                                       check_names=False)
+    pd.testing.assert_series_equal(opt_in['conpyro_fsg'], opt_in['stand_cbh_m_live_conifer_mean'], check_names=False)
+    # The default FSG is the blend, the average of the two live conifer CBH means; the default overstory CBH is
+    # the standard mean
+    blend = (default['stand_cbh_m_live_conifer_mean'] + default['stand_cbh_m_live_conifer_mean_bawtd']) / 2
+    pd.testing.assert_series_equal(default['conpyro_fsg'], blend, check_names=False)
+    pd.testing.assert_series_equal(default['conpyro_cbh_ovrstry'], default['stand_cbh_m_live_conifer_mean'],
+                                   check_names=False)
     assert not opt_in['conpyro_cbd_ovrstry'].equals(default['conpyro_cbd_ovrstry'])
+    assert not opt_in['conpyro_fsg'].equals(default['conpyro_fsg'])
 
 
 def test_retained_dead_stem_with_unknown_product_masks_its_parent_and_subsets() -> None:
@@ -850,8 +982,8 @@ def test_worked_fixture_through_merge_and_expansion(tmp_path) -> None:
     form = _write_trees_form(tmp_path, _worked_plots())
     params = {
         'dens': _entry('dens', ['sum'], units='tpha'),
-        'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd']),
-        'crown_depth': _entry('crwn_dpth', ['mean', 'mean_bawtd']),
+        'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend']),
+        'crown_depth': _entry('crwn_dpth', ['mean', 'mean_bawtd', 'mean_blend']),
     }
 
     result, _, master = trees.process_trees(str(form), str(tmp_path / 'out'), 'Byram', params, False)
@@ -864,11 +996,14 @@ def test_worked_fixture_through_merge_and_expansion(tmp_path) -> None:
     assert row['stand_ht_m_mean'] == pytest.approx(108 / 29)
     # BA/ha 0.25 pi, 0.25 pi and 600 * pi * 0.0001 = 0.06 pi: (5 + 2.5 + 0.12) / 0.56 = 381/28 m
     assert row['stand_ht_m_mean_bawtd'] == pytest.approx(381 / 28)
+    # Blend: (108/29 + 381/28) / 2 = (3024 + 11049) / 812 / 2 = 14073/1624 m
+    assert row['stand_ht_m_mean_blend'] == pytest.approx(14073 / 1624)
     assert row['stand_ht_m_min'] == pytest.approx(2.0)
     assert row['stand_ht_m_max'] == pytest.approx(20.0)
     # Crown depths 10, 5 and 1 m: (250 + 500 + 600) / 725 = 54/29 and (2.5 + 1.25 + 0.06) / 0.56 = 381/56
     assert row['stand_crown_depth_m_mean'] == pytest.approx(54 / 29)
     assert row['stand_crown_depth_m_mean_bawtd'] == pytest.approx(381 / 56)
+    assert row['stand_crown_depth_m_mean_blend'] == pytest.approx((54 / 29 + 381 / 56) / 2)
 
 
 def test_worked_fixture_tree_exports_do_not_depend_on_the_mean_weighting(tmp_path) -> None:

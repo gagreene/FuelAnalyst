@@ -3,6 +3,7 @@
 import copy
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -35,7 +36,7 @@ def test_cbd_with_none_metrics_is_normalized_to_bawtd() -> None:
 
 
 @pytest.mark.parametrize('name', _SINGLE_METRIC_ENTRIES)
-@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd'])
+@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend'])
 def test_conpyro_single_metric_duplicates_collapse_to_the_choice(name: str, choice: str, caplog) -> None:
     params = {name: _entry('ht', [choice, choice, choice])}
 
@@ -46,7 +47,9 @@ def test_conpyro_single_metric_duplicates_collapse_to_the_choice(name: str, choi
 
 
 @pytest.mark.parametrize('name', _SINGLE_METRIC_ENTRIES)
-@pytest.mark.parametrize('requested', [['min', 'mean'], ['mean', 'min'], [], ['sum'], ['median']])
+@pytest.mark.parametrize('requested', [
+    ['min', 'mean'], ['mean', 'min'], ['mean', 'mean_blend'], [], ['sum'], ['median'],
+])
 def test_conpyro_single_metric_entries_fall_back_to_default(name: str, requested: list[str]) -> None:
     params = {name: _entry('ht', requested)}
 
@@ -66,7 +69,7 @@ def test_conpyro_single_metric_override_logs_one_warning(caplog) -> None:
 
 
 @pytest.mark.parametrize('name', _SINGLE_METRIC_ENTRIES)
-@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd'])
+@pytest.mark.parametrize('choice', ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend'])
 def test_conpyro_single_metric_valid_choice_is_kept_silently(name: str, choice: str, caplog) -> None:
     params = {name: _entry('ht', [choice])}
 
@@ -92,6 +95,23 @@ def test_default_conpyro_entries_pass_unchanged() -> None:
 
     assert result == entries
     assert all(result[name] is entries[name] for name in entries)
+
+
+def test_default_dictionaries_request_mean_blend_only_in_conpyro_fsg() -> None:
+    entries = {**default_stand_summary_dict, **default_conpyro_dict['stand_attributes'],
+               **default_fofem_consume_dict['canopy_fuels']}
+
+    assert [name for name, entry in entries.items() if 'mean_blend' in (entry.get('metrics') or [])] == [
+        'conpyro_fsg']
+    assert default_conpyro_dict['stand_attributes']['conpyro_fsg']['metrics'] == ['mean_blend']
+    # The two CBH entries use the standard (per-stem) mean
+    standard = ['conpyro_cbh_ovrstry', 'conpyro_cbh_midstry']
+    for name in standard:
+        assert default_conpyro_dict['stand_attributes'][name]['metrics'] == ['mean']
+    # The three height entries and both CBD entries stay BA-weighted
+    for name in [*_SINGLE_METRIC_ENTRIES, 'conpyro_cbd_ovrstry', 'conpyro_cbd_midstry']:
+        if name not in [*standard, 'conpyro_fsg']:
+            assert default_conpyro_dict['stand_attributes'][name]['metrics'] == ['mean_bawtd']
 
 
 def test_default_stand_summary_cfl_is_sum_only() -> None:
@@ -131,7 +151,7 @@ def test_entry_without_metrics_key_is_forced() -> None:
     ],
 )
 def test_fixed_attribute_metrics_are_forced(att_source: str, fixed: list[str]) -> None:
-    params = {'entry': _entry(att_source, ['min', 'max', 'mean', 'sum'])}
+    params = {'entry': _entry(att_source, ['min', 'max', 'mean', 'mean_blend', 'sum'])}
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
@@ -201,10 +221,18 @@ def test_fuel_analyst_enforces_conpyro_and_fofem_overrides_in_a_real_run(tmp_pat
     assert fofem == fofem_before
     assert woody == woody_before
 
-    pd.testing.assert_frame_equal(
-        pd.read_csv(default_dir / 'conpyro_df.csv', low_memory=False),
-        pd.read_csv(custom_dir / 'conpyro_df.csv', low_memory=False),
-    )
+    default_export = pd.read_csv(default_dir / 'conpyro_df.csv', low_memory=False)
+    custom_export = pd.read_csv(custom_dir / 'conpyro_df.csv', low_memory=False)
+    pd.testing.assert_frame_equal(default_export.drop(columns='fsg'), custom_export.drop(columns='fsg'))
+    # The invalid conpyro_fsg request falls back to the BA-weighted mean, not to the entry's default blend, so
+    # only fsg changes: on forest plots it is the BA-weighted live conifer CBH of the default run's stand summary
+    master = pd.read_csv(default_dir / 'master_fuel_df.csv', low_memory=False).set_index('unique_id')
+    bawtd = custom_export['unique_id'].map(master['stand_cbh_m_live_conifer_mean_bawtd'])
+    forest = custom_export['surface_fuel_type'].eq('forest')
+    assert forest.sum() >= 15
+    np.testing.assert_allclose(custom_export.loc[forest, 'fsg'], bawtd[forest], rtol=1e-9)
+    assert not np.allclose(default_export.loc[forest, 'fsg'], bawtd[forest])
+    pd.testing.assert_series_equal(default_export.loc[~forest, 'fsg'], custom_export.loc[~forest, 'fsg'])
     pd.testing.assert_frame_equal(
         pd.read_csv(default_dir / 'fofem_consume_si_df.csv', low_memory=False),
         pd.read_csv(custom_dir / 'fofem_consume_si_df.csv', low_memory=False),
@@ -304,13 +332,14 @@ def test_odd_metrics_values_do_not_raise_for_fixed_entries(requested) -> None:
     assert result['dens']['metrics'] == ['sum']
 
 
-@pytest.mark.parametrize('requested', [None, 'mean', 'max', ('min',)])
+@pytest.mark.parametrize('requested', [None, 'mean', 'max', ('min',), 'mean_blend'])
 def test_odd_metrics_values_do_not_raise_for_single_metric_entries(requested) -> None:
     params = {'conpyro_fsg': _entry('cbh', requested)}
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
-    expected = {'mean': ['mean'], 'max': ['max'], ('min',): ['min']}.get(requested, ['mean_bawtd'])
+    expected = {'mean': ['mean'], 'max': ['max'], ('min',): ['min'], 'mean_blend': ['mean_blend']}.get(
+        requested, ['mean_bawtd'])
     assert result['conpyro_fsg']['metrics'] == expected
 
 
@@ -356,6 +385,20 @@ def test_cbd_metrics_accept_standard_and_ba_weighted_means(requested: list[str],
     assert result['cbd']['metrics'] == expected
 
 
+@pytest.mark.parametrize(('requested', 'expected'), [
+    (['mean_blend'], ['mean_bawtd']),
+    (['mean_blend', 'mean'], ['mean']),
+])
+def test_cbd_does_not_accept_mean_blend(requested: list[str], expected: list[str], caplog) -> None:
+    params = {'cbd': _entry('cbd', requested)}
+
+    result = _enforce_fixed_stand_summary_metrics(params)
+
+    assert result['cbd']['metrics'] == expected
+    assert len([r for r in caplog.records if getattr(r, 'issue_code', None) == 'fixed_metrics_overridden']) == 1
+    assert params['cbd']['metrics'] == requested
+
+
 def test_cbd_invalid_ordinary_metrics_fall_back_to_ba_weighted_with_one_warning(caplog) -> None:
     params = {'cbd': _entry('cbd', ['sum'])}
 
@@ -366,9 +409,9 @@ def test_cbd_invalid_ordinary_metrics_fall_back_to_ba_weighted_with_one_warning(
 
 
 def test_weighted_attributes_are_not_restricted() -> None:
-    params = {'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd'])}
+    params = {'ht': _entry('ht', ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend'])}
 
     result = _enforce_fixed_stand_summary_metrics(params)
 
     assert result['ht'] is params['ht']
-    assert result['ht']['metrics'] == ['min', 'max', 'mean', 'mean_bawtd']
+    assert result['ht']['metrics'] == ['min', 'max', 'mean', 'mean_bawtd', 'mean_blend']

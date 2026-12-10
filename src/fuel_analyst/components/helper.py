@@ -18,6 +18,11 @@ PLOT_IDENTIFIER_COLUMNS = ('treatment_area', 'treatment_unit', 'treatment_type',
 # Internal calculation exclusion marker set by trees.process_trees(); not exported to CSV.
 TREES_EXCLUDED_COLUMN = '_trees_excluded'
 
+# Fixed-name ConPyro midstory load entries. trees.process_trees() marks each plot whose sampled trees establish that
+# an entry's size class is empty with an internal '_<entry>_class_empty' column (not exported to CSV).
+MIDSTORY_LOAD_ENTRIES = ('conpyro_cfl_midstry', 'conpyro_cbd_midstry', 'conpyro_dead_branch_fl_midstry')
+MIDSTORY_CLASS_EMPTY_SUFFIX = '_class_empty'
+
 
 def add_line_to_csv(file_path: str, add_list: list, position: int) -> None:
     """

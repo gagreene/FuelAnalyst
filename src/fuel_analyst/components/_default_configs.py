@@ -36,7 +36,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total', 'live', 'dead', 'conifer', 'broadleaf'],  # These are the only options
         'summary_permutation': 'all',  # This is the default (options: 'all', 'exact', 'combined')
-        'metrics': ['max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'm',  # This option is fixed
         'classes': {
             'dbh': [0, 5, float('inf')]
@@ -47,7 +47,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total', 'live', 'conifer', 'broadleaf'],  # These are the only options
         'summary_permutation': 'all',  # This is the default (options: 'all', 'exact', 'combined')
-        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'm',  # This option is fixed
         'classes': {
             'dbh': [0, 5, float('inf')]
@@ -58,7 +58,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total', 'live', 'dead', 'conifer', 'broadleaf'],  # These are the only options
         'summary_permutation': 'all',  # This is the default (options: 'all', 'exact', 'combined')
-        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'm',  # This option is fixed
         'classes': {
             'dbh': [0, 5, float('inf')]
@@ -69,7 +69,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total', 'live', 'dead', 'conifer', 'broadleaf'],  # This is the default
         'summary_permutation': 'all',  # This is the default (options: 'all', 'exact', 'combined')
-        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['min', 'max', 'mean_bawtd', 'mean'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'm',  # This option is fixed
         'classes': {
             'dbh': [0, 5, float('inf')]
@@ -146,7 +146,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total'],  # This is fixed (no user options)
         'summary_permutation': 'exact',  # This is fixed (no user options)
-        'metrics': ['min', 'max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['min', 'max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'm',  # This option is fixed
     },
     'fire_intensity': {
@@ -154,7 +154,7 @@ default_stand_summary_dict = {
         'override_field_name': False, # This is fixed as False for stand summaries
         'summary': ['total'],  # This is fixed (no user options)
         'summary_permutation': 'exact',  # This is fixed (no user options)
-        'metrics': ['min', 'max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted)
+        'metrics': ['min', 'max', 'mean_bawtd'],  # Options: min, max, mean (per-stem), mean_bawtd (basal-area-weighted), mean_blend (average of the two means)
         'units': 'kWpm',  # This option is fixed (no user options)
     },
 }
@@ -271,7 +271,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # These are fixed (no user options)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, float('inf')]  # All trees
@@ -282,7 +282,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # These are fixed (no user options)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, 0]  # Midstory trees excluded
@@ -293,7 +293,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['dead'],  # This is fixed for ht (no user options)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, 0]  # Midstory trees excluded
@@ -325,7 +325,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # This is the default (options: see above)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, float('inf')]  # All trees
@@ -336,7 +336,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # This is the default (options: see above)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, 0]  # Midstory trees excluded
@@ -349,7 +349,7 @@ default_conpyro_dict = {
             'override_field_name': True,  # This is fixed (no user options)
             'summary': ['live', 'conifer'],  # This is the default (options: see above)
             'summary_permutation': 'combined',  # This is fixed (no user options)
-            'metrics': ['mean_bawtd'],  # Default (one of: min, max, mean, mean_bawtd) - only one option can be used
+            'metrics': ['mean_blend'],  # Default (one of: min, max, mean, mean_bawtd, mean_blend) - only one option can be used
             'units': 'm',  # This option is fixed
             'classes': {
                 'dbh': [0, float('inf')]  # All trees
@@ -467,7 +467,10 @@ default_fire_modelling_dict = {
                                # False; 21 is the legacy mountain pine beetle curve (it was 20 before ConPyro 0.2.0)
             'cros_model': 1,   # Options: 1, 2, 3, or string "use_csv" (assumes cros_model column in csv)
             'process_ladder': False,     # Toggle ladder fuel processing on/off
-            'smooth_ros': True,          # Toggle ROS smoothing function on/off
+            'smooth_ros': False,         # Toggle ROS smoothing function on/off (True restores the 0.5.x default)
+            'cf_thresh': 0.5,            # Crown fire occurrence probability threshold (0-1), or string "use_csv"
+                                         #     (assumes a numeric cf_thresh column in csv; blank cells use 0.5).
+                                         #     Values other than 0.5 need a ConPyro release that accepts cf_thresh
             'model_terrain_effects_on_wind': True,  # Toggle terrain (slope/aspect) effects on wind speed and direction
             'model_terrain_effects_on_ffmc': False,  # Toggle terrain (slope/aspect) effects on FFMC
             'suppress_messages': True,              # Toggle ConPyro processing messages on/off

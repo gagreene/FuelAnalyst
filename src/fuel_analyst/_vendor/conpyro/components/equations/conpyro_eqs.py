@@ -11,6 +11,7 @@ __author__ = ["Gregory A. Greene"]
 import numpy as np
 from numpy import ma as mask
 
+from ..validation_utils import normalize_cf_thresh
 from . import cheney_eqs, grass_eqs
 
 # ============================================================================
@@ -1069,25 +1070,28 @@ def calc_cros(cros_a: np.ndarray, cros_p: np.ndarray, cac: np.ndarray) -> np.nda
 
 
 def calc_ros_smooth(
-    sros, cros_p, cros_a, cfo_prob, cac, *, wind_axis=None
+    sros, cros_p, cros_a, cfo_prob, cac, *, wind_axis=None,
+    cf_thresh: float | np.ndarray | None = 0.5,
 ) -> np.ndarray:
     """R composite smoothing, with explicit scenario grouping.
 
     None treats every element as a separate single-wind scenario. An integer
     axis groups winds; the passive-phase decision never crosses other axes.
+    Crown onset includes equality with cf_thresh. Blend weights use cfo_prob.
     """
     arrays = [
         mask.asarray(x, dtype=float) for x in (sros, cros_p, cros_a, cfo_prob, cac)
     ]
-    values = np.broadcast_arrays(*[x.data for x in arrays])
+    values = np.broadcast_arrays(*[x.data for x in arrays], normalize_cf_thresh(cf_thresh))
     invalid = np.zeros(values[0].shape, dtype=bool)
     for x in arrays:
         invalid |= np.broadcast_to(mask.getmaskarray(x), invalid.shape)
-    surface, passive_ros, active_ros, probability, criterion = values
+    surface, passive_ros, active_ros, probability, criterion, threshold = values
     invalid |= ~np.isfinite(
         surface + passive_ros + active_ros + probability + criterion
     )
-    passive = (probability >= 0.5) & (criterion < 1) & ~invalid
+    crowned = probability >= threshold
+    passive = crowned & (criterion < 1) & ~invalid
     if wind_axis is None:
         has_passive = passive
     else:
@@ -1100,7 +1104,7 @@ def calc_ros_smooth(
         has_passive = np.any(passive, axis=wind_axis, keepdims=True)
     target = np.where(has_passive, passive_ros, active_ros)
     blended = surface * (1 - probability) + target * probability
-    active = (probability >= 0.5) & (criterion >= 1)
+    active = crowned & (criterion >= 1)
     composite = np.where(has_passive & active, active_ros, blended)
     return mask.array(composite, mask=invalid)
 
@@ -1147,7 +1151,10 @@ def calc_cros_smooth(
     return mask.where(cac >= 1, cros_a_smooth, cros_p_smooth)
 
 
-def calc_hros(sros: np.ndarray, cros: np.ndarray, cfo_prob: np.ndarray) -> np.ndarray:
+def calc_hros(
+    sros: np.ndarray, cros: np.ndarray, cfo_prob: np.ndarray, *,
+    cf_thresh: float | np.ndarray | None = 0.5,
+) -> np.ndarray:
     """
     Calculate Head Fire Rate of Spread (m/min).
 
@@ -1156,13 +1163,15 @@ def calc_hros(sros: np.ndarray, cros: np.ndarray, cfo_prob: np.ndarray) -> np.nd
     :param sros: Surface Fire Rate of Spread (m/min)
     :param cros: Crown Fire Rate of Spread (m/min)
     :param cfo_prob: Crown Fire Occurrence probability
+    :param cf_thresh: Crown occurrence threshold (inclusive)
     :return: Head Fire Rate of Spread (m/min)
     """
-    return mask.where(cfo_prob >= 0.5, cros, sros)
+    return mask.where(cfo_prob >= normalize_cf_thresh(cf_thresh), cros, sros)
 
 
 def calc_hros_smooth(
-    sros_smooth: np.ndarray, cros_smooth: np.ndarray, cfo_prob: np.ndarray
+    sros_smooth: np.ndarray, cros_smooth: np.ndarray, cfo_prob: np.ndarray, *,
+    cf_thresh: float | np.ndarray | None = 0.5,
 ) -> np.ndarray:
     """
     Calculate smoothed Head Fire Rate of Spread (m/min).
@@ -1170,9 +1179,10 @@ def calc_hros_smooth(
     :param sros_smooth: Smoothed Surface Fire Rate of Spread (m/min)
     :param cros_smooth: Smoothed Crown Fire Rate of Spread (m/min)
     :param cfo_prob: Crown Fire Occurrence probability
+    :param cf_thresh: Crown occurrence threshold (inclusive)
     :return: Smoothed Head Fire Rate of Spread (m/min)
     """
-    return mask.where(cfo_prob >= 0.5, cros_smooth, sros_smooth)
+    return mask.where(cfo_prob >= normalize_cf_thresh(cf_thresh), cros_smooth, sros_smooth)
 
 
 # ============================================================================
@@ -1345,27 +1355,21 @@ def calc_cfo_prob(logit: np.ndarray) -> np.ndarray:
 # ============================================================================
 
 
-def calc_fire_type(cfo_prob: np.ndarray, cac: np.ndarray) -> np.ndarray:
+def calc_fire_type(
+    cfo_prob: np.ndarray, cac: np.ndarray, *, cf_thresh: float | np.ndarray | None = 0.5,
+) -> np.ndarray:
     """
     Determine fire type based on CFO probability and CAC.
 
     Fire types:
-    - 1: Surface Fire (cfo_prob < 0.5)
-    - 2: Passive Crown Fire (cfo_prob >= 0.5 and cac < 1)
-    - 3: Active Crown Fire (cfo_prob >= 0.5 and cac >= 1)
+    - 1: Surface Fire (cfo_prob < cf_thresh)
+    - 2: Passive Crown Fire (cfo_prob >= cf_thresh and cac < 1)
+    - 3: Active Crown Fire (cfo_prob >= cf_thresh and cac >= 1)
 
     :param cfo_prob: Crown Fire Occurrence probability
     :param cac: Criterion for Active Crowning
+    :param cf_thresh: Crown occurrence threshold (inclusive)
     :return: Fire type array (1, 2, or 3)
     """
-    fire_type = np.empty(cfo_prob.shape, dtype=object)
-
-    mask_surface = cfo_prob < 0.5
-    mask_passive = ~mask_surface & (cac < 1)
-    mask_active = ~mask_surface & ~mask_passive
-
-    fire_type[mask_surface] = 1  # Surface Fire
-    fire_type[mask_passive] = 2  # Passive Crown Fire
-    fire_type[mask_active] = 3  # Active Crown Fire
-
-    return fire_type
+    surface = cfo_prob < normalize_cf_thresh(cf_thresh)
+    return mask.where(surface, 1, mask.where(cac < 1, 2, 3)).astype(object)

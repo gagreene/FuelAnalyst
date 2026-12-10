@@ -1,7 +1,9 @@
 from datetime import datetime as dt
 from typing import Optional, Tuple, Union
+
 import numpy as np
 from numpy import ma as mask
+from numpy.typing import ArrayLike
 
 
 def _ensure_masked_array(data: Union[int, float, np.ndarray]) -> np.ndarray:
@@ -332,3 +334,127 @@ def calc_min_ladder_fsg(
 
     # Calculate minimum FSG and assign as final ladder fuel contribution to overall FSG
     return mask.min(combined, axis=0)
+
+
+def _round_r_2(values: ArrayLike) -> mask.MaskedArray:
+    """Round binary doubles to two decimal places using R's distance rule."""
+    supplied = mask.asarray(values, dtype=np.float64)
+    magnitude = np.abs(supplied.data)
+    # R skips rounding at this binary exponent to retain full double precision.
+    roundable = magnitude < 2.0**43
+    magnitude = np.where(roundable, magnitude, 0.0)
+
+    cents = magnitude * 100.0
+    lower_cents = np.floor(cents)
+    lower = lower_cents / 100.0
+    upper = np.ceil(cents) / 100.0
+    # Compare distances in the original units. Scaling first can make distinct
+    # binary values look like the same half-cent.
+    down = magnitude - lower
+    up = upper - magnitude
+    choose_upper = (up < down) | ((up == down) & (lower_cents % 2.0 == 1.0))
+    rounded = np.copysign(np.where(choose_upper, upper, lower), supplied.data)
+    return mask.array(np.where(roundable, rounded, supplied.data), mask=supplied.mask)
+
+
+def calc_live_sapling_contributions(
+    hs: ArrayLike | None,
+    zs: ArrayLike | None,
+    zp: ArrayLike | None,
+    lnfl: ArrayLike | None,
+    fmc: ArrayLike | None,
+    actual_sfc: ArrayLike | None,
+) -> tuple[mask.MaskedArray, ...]:
+    """Calculate the five live sapling diagnostics in R output order.
+
+    ``hs``, ``zs``, and ``zp`` are sapling height, sapling live crown base
+    height, and overstory live crown base height in metres. ``lnfl`` is
+    unmultiplied live needle fuel load and ``actual_sfc`` is physical surface
+    fuel consumption, both in kg/m². Finite ``fmc`` percentages are clipped
+    to [80, 120]. Inputs follow NumPy broadcasting with length-one results for
+    scalar-only input. Missing or out-of-domain measurements mask the cell.
+
+    Return crown centroid, fuel strata gap, live false SFC, scaled physical
+    SFC, and total false SFC. The total uses the unrounded contributions.
+    """
+    inputs = tuple(
+        np.atleast_1d(mask.asarray(np.nan if value is None else value))
+        for value in (hs, zs, zp, lnfl, fmc, actual_sfc)
+    )
+    if any(value.dtype.kind not in "iuf" for value in inputs):
+        raise TypeError("Sapling measurements must be real numeric values")
+
+    values = np.broadcast_arrays(
+        *(value.data.astype(np.float64, copy=False) for value in inputs)
+    )
+    missing = np.logical_or.reduce(
+        np.broadcast_arrays(*(mask.getmaskarray(value) for value in inputs))
+    )
+    hs, zs, zp, lnfl, fmc, actual_sfc = values
+    valid = (
+        ~missing
+        & (hs >= 0.5) & (hs <= 10.0)
+        & (zs >= 0.5) & (zs <= 9.5) & (zs < hs)
+        & (zp >= 0.5) & (zp <= 20.0)
+        & (lnfl >= 0.1) & (lnfl <= 2.0)
+        & np.isfinite(fmc)
+        & (actual_sfc >= 0.1) & (actual_sfc <= 6.0)
+    )
+
+    hs, zs, zp, lnfl, fmc, actual_sfc = (value[valid] for value in values)
+    centroid = zs + (hs - zs) / 2.0
+    gap = np.maximum(zp - centroid, 0.5)
+    delta_h = (16.52 - 0.057 * np.clip(fmc, 80.0, 120.0)) / 16.0
+    live = delta_h * lnfl * 1.5 * 3.1
+    scaled = np.float_power(gap / zp, 1.5) * actual_sfc
+
+    results = []
+    for field in (centroid, gap, live, scaled, live + scaled):
+        result = np.full(valid.shape, np.nan)
+        result[valid] = _round_r_2(field)
+        results.append(mask.array(result, mask=~valid))
+    return tuple(results)
+
+
+def calc_small_snag_contributions(
+    cons: ArrayLike | None,
+    cl: ArrayLike | None,
+    gap: ArrayLike | None,
+) -> tuple[mask.MaskedArray, mask.MaskedArray]:
+    """Return the rounded snag gap and scaled SFC contribution in R output order.
+
+    ``cons`` is fine dead consumption (kg/m²). ``cl`` and ``gap`` are the
+    snag centroid height and reference fuel strata gap (m). Inputs follow
+    NumPy broadcasting with length-one results for scalar-only input.
+    Missing or out-of-domain measurements mask both outputs for that cell.
+    The contribution uses the unrounded snag gap and represents equivalent
+    SFC for crowning.
+    """
+    inputs = tuple(
+        np.atleast_1d(mask.asarray(np.nan if value is None else value))
+        for value in (cons, cl, gap)
+    )
+    if any(value.dtype.kind not in "iuf" for value in inputs):
+        raise TypeError("Small-snag measurements must be real numeric values")
+
+    values = np.broadcast_arrays(*(value.data.astype(np.float64, copy=False) for value in inputs))
+    missing = np.logical_or.reduce(
+        np.broadcast_arrays(*(mask.getmaskarray(value) for value in inputs))
+    )
+    cons, cl, gap = values
+    valid = (
+        ~missing
+        & (cons >= 0.1) & (cons <= 10.0)
+        & (cl >= 0.5) & (cl <= 15.0)
+        & (gap >= 0.5) & (gap <= 20.0)
+    )
+
+    cons, cl, gap = (value[valid] for value in values)
+    snag_gap = gap - np.minimum(cl, gap - 0.5)
+    contribution = np.float_power(gap / snag_gap, 1.5) * cons * 3.1
+
+    rounded_gap = np.full(valid.shape, np.nan)
+    rounded_contribution = np.full(valid.shape, np.nan)
+    rounded_gap[valid] = _round_r_2(snag_gap)
+    rounded_contribution[valid] = _round_r_2(contribution)
+    return mask.array(rounded_gap, mask=~valid), mask.array(rounded_contribution, mask=~valid)

@@ -72,7 +72,9 @@ def test_models_without_a_terrain_wind_extension_stop_with_the_documented_error(
         run(run_conpyro_module, tmp_path, sros_model=model)
 
 
-def test_the_default_surface_model_gives_the_results_of_0_3_0(run_conpyro_module, tmp_path):
+def test_the_default_surface_model_gives_the_results_of_0_3_0(run_conpyro_module, tmp_path, monkeypatch):
+    # The reference HROS values were calculated with rate of spread smoothing, the default before FuelAnalyst 0.6.0
+    monkeypatch.setitem(run_conpyro_module.default_fire_modelling_dict['conpyro']['input_params'], 'smooth_ros', True)
     result = run(run_conpyro_module, tmp_path, terrain_ffmc=True)
     assert result['sros'].tolist() == pytest.approx(_DEFAULT_SROS, abs=5e-4)
     assert result['hros'].tolist() == pytest.approx(_DEFAULT_HROS, abs=5e-4)

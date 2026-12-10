@@ -1,25 +1,24 @@
 """
 Value and byte parity of the stand-mean weighting change against the integration base.
 
-This is a one-off release verification of the stand-mean weighting change, not a regression
-test: it compares the current code with commit 3ec90d7 (BASE_SHA, the commit immediately
-preceding the first weighting change) and expects every output other than the stand means to
-be byte-identical. Any later unrelated change to the outputs or to the vendored ConPyro
-revision (for example a re-vendor that rewrites UPSTREAM.md) makes it fail by design, so it is
-skipped unless the environment variable FUEL_ANALYST_RUN_PARITY is set to 1. Run it from the
-repository root with:
+This test verifies the stand-mean weighting change in isolation: it compares the current code
+with commit 3ec90d7 (BASE_SHA, the commit immediately preceding the first weighting change) and
+expects every output other than the stand means to be byte-identical. It is part of the full
+default suite (marked slow and integration) and is skipped, with a reason, only when the base
+commit is unavailable (for example a shallow clone).
 
-    FUEL_ANALYST_RUN_PARITY=1 pytest tests/integration/test_stand_mean_value_parity.py
-
-Both revisions run in separate interpreters on identical example inputs (same dependencies, same
-vendored ConPyro revision, default dictionaries, every optional writer enabled). The 110
-previous BA-weighted series must reappear unchanged under their ``_mean_bawtd`` names, the 72
-reused ``cbh``/``dcbh``/``fsg`` ``*_mean`` names become per-stem means, and every other output
-must be unchanged. Also skipped when the base commit is unavailable (for example a shallow
-clone).
+Both revisions run in separate interpreters on identical example inputs (default dictionaries,
+every optional writer enabled), each with its own vendored ConPyro copy. The current-code run
+sets the three ConPyro entries conpyro_cbh_ovrstry, conpyro_cbh_midstry, and conpyro_fsg to
+``mean_bawtd`` (their defaults are now ``mean``, ``mean``, and ``mean_blend``) so
+``conpyro_df.csv`` stays byte-comparable with the base, where ``mean`` was the BA-weighted mean. The 110 previous BA-weighted series must
+reappear unchanged under their ``_mean_bawtd`` names, the 72 reused ``cbh``/``dcbh``/``fsg``
+``*_mean`` names become per-stem means, and every other output must be unchanged. A third run
+with the default dictionaries checks that the new ConPyro defaults change only ``cbh_ovrstry``
+and ``fsg`` in ``conpyro_df.csv``: ``cbh_ovrstry`` to the per-stem mean and ``fsg`` to the average
+of the per-stem and BA-weighted means.
 """
 from collections import Counter
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -32,12 +31,6 @@ import pytest
 # Full SHA of the revision preceding the first weighting change (release notes record it).
 BASE_SHA = '3ec90d7dcba7c74fa9d82850c7b3ec747462b482'
 
-pytestmark = pytest.mark.skipif(
-    os.environ.get('FUEL_ANALYST_RUN_PARITY') != '1',
-    reason='one-off release verification against ' + BASE_SHA[:7] + ' that breaks on any later '
-           'unrelated output change; set FUEL_ANALYST_RUN_PARITY=1 to run it',
-)
-
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _INPUT_DIR = _REPO_ROOT / 'examples' / 'data' / 'Survey123_Data'
 
@@ -45,14 +38,22 @@ _RUNNER = '''
 import sys
 
 if __name__ == '__main__':
-    src, in_dir, out_dir, where = sys.argv[1:5]
+    src, in_dir, out_dir, where, mode = sys.argv[1:6]
     sys.path.insert(0, src)
     from fuel_analyst import pipeline
     with open(where, 'w', encoding='utf-8') as handle:
         handle.write(pipeline.__file__)
+    conpyro_params = None
+    if mode == 'pin_bawtd':
+        import copy
+        from fuel_analyst.components._default_configs import default_conpyro_dict
+        conpyro_params = copy.deepcopy(default_conpyro_dict)
+        for key in ('conpyro_cbh_ovrstry', 'conpyro_cbh_midstry', 'conpyro_fsg'):
+            conpyro_params['stand_attributes'][key]['metrics'] = ['mean_bawtd']
     pipeline.fuel_analyst(
         in_dir=in_dir,
         out_dir=out_dir,
+        conpyro_params=conpyro_params,
         gen_conpyro_df=True,
         gen_fofem_consume_df=True,
         gen_fofem_gui_app_tree_df=True,
@@ -78,7 +79,7 @@ _REUSED_ATTS = ('cbh', 'dcbh', 'fsg')
 _ATT_PATTERN = re.compile(r'^stand_(' + '|'.join(_MEAN_ATTS) + r')_')
 
 
-def _run(src_root, out_dir, where, runner):
+def _run(src_root, out_dir, where, runner, mode='default'):
     """
     Run fuel_analyst() from one source tree in a separate interpreter.
 
@@ -86,10 +87,12 @@ def _run(src_root, out_dir, where, runner):
     :param out_dir: Output directory for every result file.
     :param where: File that receives the imported pipeline module path.
     :param runner: Path of the runner script.
+    :param mode: 'default' for the default dictionaries, or 'pin_bawtd' to set the three ConPyro
+        CBH and FSG entries to mean_bawtd on a deep copy of the default ConPyro dictionary.
     :return: Path of the pipeline module that was imported; writes all results to out_dir.
     """
     subprocess.run(
-        [sys.executable, str(runner), str(src_root), str(_INPUT_DIR), str(out_dir), str(where)],
+        [sys.executable, str(runner), str(src_root), str(_INPUT_DIR), str(out_dir), str(where), mode],
         check=True, capture_output=True, text=True, cwd=str(out_dir.parent), timeout=900,
     )
     return Path(where.read_text(encoding='utf-8'))
@@ -169,21 +172,55 @@ def parity_dirs(tmp_path_factory):
     current_src = _REPO_ROOT / 'src'
     out_base, out_new = work / 'out_base', work / 'out_new'
     base_module = _run(base_src, out_base, work / 'where_base.txt', runner)
-    new_module = _run(current_src, out_new, work / 'where_new.txt', runner)
+    new_module = _run(current_src, out_new, work / 'where_new.txt', runner, mode='pin_bawtd')
     # Each run must import the intended source tree, not an installed copy of the other.
     assert Path(base_module).resolve().is_relative_to(base_src.resolve())
     assert Path(new_module).resolve().is_relative_to(current_src.resolve())
     return out_base, out_new, base_src, current_src
 
 
+@pytest.fixture(scope='module')
+def default_out_dir(parity_dirs):
+    """
+    Run the current code with the default dictionaries (ConPyro CBH entries use mean, FSG uses mean_blend).
+
+    :param parity_dirs: Output and source directories of the base and pinned current runs.
+    :return: Output directory of the default-dictionary run of the current code.
+    """
+    _, out_new, _, current_src = parity_dirs
+    work = out_new.parent
+    out_default = work / 'out_default'
+    module = _run(current_src, out_default, work / 'where_default.txt', work / 'run_fuel_analyst.py')
+    assert Path(module).resolve().is_relative_to(current_src.resolve())
+    return out_default
+
+
 @pytest.mark.integration
 @pytest.mark.slow
-def test_runs_share_the_vendored_conpyro_revision(parity_dirs):
-    """The only variable between the runs is the weighting change, not ConPyro."""
-    _, _, base_src, current_src = parity_dirs
-    base_note = (base_src / 'fuel_analyst' / '_vendor' / 'conpyro' / 'UPSTREAM.md').read_bytes()
-    new_note = (current_src / 'fuel_analyst' / '_vendor' / 'conpyro' / 'UPSTREAM.md').read_bytes()
-    assert base_note.replace(b'\r\n', b'\n') == new_note.replace(b'\r\n', b'\n')
+def test_default_conpyro_means_change_only_cbh_ovrstry_and_fsg(parity_dirs, default_out_dir):
+    """The defaults change conpyro_df.csv only in cbh_ovrstry (per-stem mean) and fsg (blend of both means)."""
+    _, out_new, _, _ = parity_dirs
+    pinned = _read_text(out_new / 'conpyro_df.csv')
+    default = _read_text(default_out_dir / 'conpyro_df.csv')
+    assert list(pinned.columns) == list(default.columns)
+    assert list(pinned.index) == list(default.index)
+    differing = [c for c in pinned.columns if not pinned[c].equals(default[c])]
+    assert differing == ['cbh_ovrstry', 'fsg']
+
+    # Both entries summarize all live conifers: cbh_ovrstry = per-stem mean, and
+    # fsg = blend = (per-stem mean + BA-weighted mean) / 2.
+    master = _read_numeric(default_out_dir / 'master_fuel_df.csv').loc[default.index]
+    standard = master['stand_cbh_m_live_conifer_mean']
+    blend = (standard + master['stand_cbh_m_live_conifer_mean_bawtd']) / 2
+    # conpyro_df.csv writes 0 where a plot has no live conifer with a crown base height.
+    default_num = _read_numeric(default_out_dir / 'conpyro_df.csv').loc[default.index]
+    pd.testing.assert_series_equal(default_num['cbh_ovrstry'], standard.fillna(0), check_names=False, rtol=1e-9)
+    pd.testing.assert_series_equal(default_num['fsg'], blend.fillna(0), check_names=False, rtol=1e-9)
+    # Both really differ from the BA-weighted mean somewhere, and from each other.
+    pinned_num = _read_numeric(out_new / 'conpyro_df.csv').loc[default.index]
+    for name in ('cbh_ovrstry', 'fsg'):
+        assert (default_num[name] - pinned_num[name]).abs().max() > 0
+    assert (default_num['cbh_ovrstry'] - default_num['fsg']).abs().max() > 0
 
 
 @pytest.mark.integration

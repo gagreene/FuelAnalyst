@@ -61,7 +61,8 @@ tree_broadleaf_decay_class_dict = {
 }
 
 # Attributes averaged with a tree weight, in the order of their tree_{att}_wtd (BA product) columns.
-# 'mean' weights them by tree density (per-stem mean), 'mean_bawtd' by basal area.
+# 'mean' weights them by tree density (per-stem mean), 'mean_bawtd' by basal area, and 'mean_blend'
+# averages those two means.
 weighted_attributes = stand_summary_metrics.WEIGHTED_ATTRIBUTES
 
 _PLOT_RADIUS_FIELDS = {
@@ -124,7 +125,7 @@ def _calc_conpyro_live_density(
     density_invalid = tree_df.get('tree_density_affected', pd.Series(False, index=tree_df.index)).fillna(True)
     invalid_density = set(tree_df.loc[density_invalid, 'ParentGlobalID'])
     absence = _get_tree_absence(df)
-    covered = absence.copy()
+    covered = _get_sampling_class_coverage(df, tree_df, sapling_df)
     class_reasons = {name: pd.Series('', index=df.index, dtype='object') for name in _PLOT_RADIUS_FIELDS}
     radius_class = tree_df.get('tree_density_radius_class', pd.Series('', index=tree_df.index))
     for name in _PLOT_RADIUS_FIELDS:
@@ -132,11 +133,7 @@ def _calc_conpyro_live_density(
         class_reasons[name].loc[df['GlobalID'].isin(tree_df.loc[affected, 'ParentGlobalID'])] = (
             'invalid count or tree status'
         )
-    for name in ('lgtree', 'smtree', 'sapling'):
-        recorded = set(tree_df.loc[radius_class.eq(name), 'ParentGlobalID'])
-        covered[name] |= df['GlobalID'].isin(recorded)
     if sapling_df is not None:
-        covered['sapling'] |= df['GlobalID'].isin(sapling_df['ParentGlobalID'])
         live_count = pd.to_numeric(sapling_df['sapling_live_count'], errors='coerce')
         valid_live_count = live_count.notna() & np.isfinite(live_count) & live_count.ge(0) & live_count.eq(live_count.round())
         known_live.update(sapling_df.loc[valid_live_count & live_count.gt(0), 'ParentGlobalID'])
@@ -167,6 +164,53 @@ def _calc_conpyro_live_density(
         'conpyro_live_trees_present': present,
         '_tree_model_unknown_reason': reasons,
     })
+
+
+def _calc_midstory_class_empty(
+        parents: pd.DataFrame,
+        tree_df: pd.DataFrame,
+        sapling_df: pd.DataFrame,
+        stand_summary_params: dict,
+        tree_sampling_params: dict
+) -> dict:
+    """
+    Establish, per plot, that the size class of each ConPyro midstory entry holds no sampled stems.
+
+    A class is confirmed empty when the plot has no stem records of the entry's subset in it and every sampling class
+    (saplings, small trees, large trees, by the plot's DBH thresholds) that overlaps its DBH range is covered by an
+    absence flag N or by records. An unknown presence flag, an invalid sampling protocol, or a class on another
+    variable than DBH with any uncovered sampling class leaves the load unknown.
+
+    :param parents: Selected Trees parents after _calc_stand_attributes(), with its internal stem-count columns.
+    :param tree_df: Processed tree and sapling records of those parents.
+    :param sapling_df: Normalized sapling records.
+    :param stand_summary_params: Stand summary entries, including the fixed-name ConPyro midstory entries.
+    :param tree_sampling_params: Normalized sampling thresholds and protocol overrides.
+    :return: Dictionary of internal '<entry>_class_empty' column name to boolean Series aligned with parents, for
+        each midstory entry that was summarized.
+    """
+    coverage = _get_sampling_class_coverage(parents, tree_df, sapling_df)
+    thresholds = tree_sampling.resolve_tree_sampling_thresholds(parents, tree_sampling_params)
+    small = pd.to_numeric(thresholds['small_tree_min'], errors='coerce')
+    large = pd.to_numeric(thresholds['large_tree_min'], errors='coerce')
+    valid_thresholds = small.notna() & large.notna()
+    bounds = {'sapling': (0.0, small), 'smtree': (small, large), 'lgtree': (large, np.inf)}
+    markers = {}
+    for entry in helper.MIDSTORY_LOAD_ENTRIES:
+        records_column = _midstory_records_column(entry)
+        if records_column not in parents:
+            continue
+        class_range = _get_last_class_range(stand_summary_params.get(entry, {}))
+        covered = valid_thresholds.copy()
+        for name, (class_lower, class_upper) in bounds.items():
+            if class_range is not None and class_range[0] == 'dbh':
+                _, lower, upper = class_range
+                needed = (class_upper > lower) & (upper > class_lower) if upper > lower else False
+            else:
+                needed = True
+            covered &= ~pd.Series(needed, index=parents.index).astype(bool) | coverage[name]
+        markers[f'_{entry}{helper.MIDSTORY_CLASS_EMPTY_SUFFIX}'] = parents[records_column].eq(0) & covered
+    return markers
 
 
 def _calc_plot_multipliers(df: pd.DataFrame) -> pd.DataFrame:
@@ -561,6 +605,7 @@ def _calc_stand_attributes(
 
     # Initialize a list of keep columns for the final master DataFrame
     keep_columns = []
+    marker_columns = {}  # internal midstory stem counts; never added to keep_columns
     retained = _get_retained_dead_mask(tree_df)
     has_retained = retained.any()
     confirmed_absence = _get_tree_absence(df).all(axis=1) & ~df['GlobalID'].isin(tree_df.loc[retained, 'ParentGlobalID'])
@@ -613,8 +658,9 @@ def _calc_stand_attributes(
 
         :param _att: Resolved att_source of the entry.
         :param _ext: Column-name extension of the attribute's per-area tree column.
-        :param _metric: 'sum', 'min', 'max', 'mean' (density-weighted), or 'mean_bawtd'
-            (BA-weighted); for CBD only the two means.
+        :param _metric: 'sum', 'min', 'max', 'mean' (density-weighted), 'mean_bawtd'
+            (BA-weighted), or 'mean_blend' (the average of the two means); for CBD only 'mean'
+            and 'mean_bawtd'.
         :param _mask: Boolean mask of the summary and size-class subset of tree_df.
         :return: Per-parent values, or None for a metric that is not calculated.
         """
@@ -639,6 +685,11 @@ def _calc_stand_attributes(
                 records = records[records['tree_count'] != 0]
             grouped = records.groupby('ParentGlobalID')[column]
             return grouped.min() if _metric == 'min' else grouped.max()
+        if _metric == stand_summary_metrics.BLEND_METRIC and _att in weighted_attributes:
+            # Average of the two means of the same group, so both carry the same missing-data
+            # masks; a parent missing either mean gets a missing blend
+            return (calc_metric(_att, _ext, 'mean', _mask) +
+                    calc_metric(_att, _ext, 'mean_bawtd', _mask)) / 2
         if _metric in mean_weight_fields and _att in weighted_attributes:
             if _metric == 'mean_bawtd':
                 value = sum_stand_values(records, f'tree_{_att}_wtd')
@@ -663,15 +714,15 @@ def _calc_stand_attributes(
 
         # Means are defined only for the weighted attributes and CBD (a fixed-name entry requesting
         # one was already rejected by enforce_stand_summary_metrics())
-        unsupported = [metric for metric in metrics if metric in mean_weight_fields]
+        unsupported = [metric for metric in metrics if metric in stand_summary_metrics.MEAN_METRICS]
         if att != 'cbd' and att not in weighted_attributes and unsupported:
             logger.warning(
-                "Stand summary '%s' (att_source '%s'): the metrics %s are calculated only for %s and "
-                "cbd and were skipped; the entry's other metrics are kept.",
+                "Stand summary '%s' (att_source '%s'): the metrics %s are calculated only for %s "
+                "(mean and mean_bawtd also for cbd) and were skipped; the entry's other metrics are kept.",
                 att_name, att, unsupported, list(weighted_attributes),
                 extra={'issue_code': 'unsupported_stand_metric'}
             )
-            metrics = [metric for metric in metrics if metric not in mean_weight_fields]
+            metrics = [metric for metric in metrics if metric not in stand_summary_metrics.MEAN_METRICS]
 
         # Get the column name extension based on the attribute type
         if att in ['dens', 'ba']:
@@ -704,6 +755,15 @@ def _calc_stand_attributes(
                     group_masks.append((f'_{class_label}', summary_mask & class_mask))
 
             for class_suffix, mask in group_masks:
+                if override_field_name and att_name in helper.MIDSTORY_LOAD_ENTRIES:
+                    # Internal marker (not a stand summary column): stems of the entry's subset per plot; the last
+                    # group written gives the entry's column, so it also gives the count
+                    stems = tree_df[mask]
+                    if 'tree_count' in stems.columns:
+                        stems = stems[pd.to_numeric(stems['tree_count'], errors='coerce').ne(0)]
+                    marker_columns[_midstory_records_column(att_name)] = (
+                        df.GlobalID.map(stems.groupby('ParentGlobalID').size()).fillna(0)
+                    )
                 for metric in metrics:
                     value = calc_metric(att, ext, metric, mask)
                     if value is None:
@@ -723,6 +783,8 @@ def _calc_stand_attributes(
             # Add the stand summary columns to the keep list
             keep_columns.extend(new_columns.keys())
 
+    if marker_columns:
+        df = helper.attach_columns(df, marker_columns)
     return df, keep_columns
 
 
@@ -1951,6 +2013,24 @@ def _get_burned_plot_ids(df: pd.DataFrame) -> set | None:
     return set(df.loc[treatment.eq('burned').fillna(False), 'GlobalID'].dropna())
 
 
+def _get_last_class_range(entry: dict) -> tuple | None:
+    """
+    Return the class range that gives a fixed-name stand entry its column.
+
+    With override_field_name every class range writes the same column, so the last range written is kept.
+
+    :param entry: Stand-attribute entry with an optional classes dictionary of cutoff lists.
+    :return: (class variable, lower, upper) of the last range, or None when the entry has no class ranges.
+    """
+    last = None
+    for class_var, cutoffs in (entry or {}).get('classes', {}).items():
+        for lower, upper in zip(list(cutoffs)[:-1], list(cutoffs)[1:]):
+            if upper is None:
+                break
+            last = (class_var, lower, upper)
+    return last
+
+
 def _get_retained_dead_mask(tree_df: pd.DataFrame) -> pd.Series:
     """
     Identify direct dead-tree records retained despite absence flags for all sampling classes.
@@ -1959,6 +2039,30 @@ def _get_retained_dead_mask(tree_df: pd.DataFrame) -> pd.Series:
     :return: Boolean mask of dead stems retained by the tree presence filter.
     """
     return tree_df.get('_retained_dead_tree', pd.Series(False, index=tree_df.index)).fillna(False).astype(bool)
+
+
+def _get_sampling_class_coverage(
+        df: pd.DataFrame,
+        tree_df: pd.DataFrame,
+        sapling_df: pd.DataFrame | None = None
+) -> pd.DataFrame:
+    """
+    Flag the sampling classes of each plot that are covered by an absence flag or by records.
+
+    :param df: Tree parent records, including presence flags and GlobalID.
+    :param tree_df: Processed trees and counted saplings with their density radius class.
+    :param sapling_df: Normalized saplings, including counts that could not form tree rows.
+    :return: Boolean lgtree, smtree and sapling columns aligned with df: True where the class presence flag is N or
+        the plot has records in that class.
+    """
+    covered = _get_tree_absence(df)
+    radius_class = tree_df.get('tree_density_radius_class', pd.Series('', index=tree_df.index))
+    for name in ('lgtree', 'smtree', 'sapling'):
+        recorded = set(tree_df.loc[radius_class.eq(name), 'ParentGlobalID'])
+        covered[name] |= df['GlobalID'].isin(recorded)
+    if sapling_df is not None:
+        covered['sapling'] |= df['GlobalID'].isin(sapling_df['ParentGlobalID'])
+    return covered
 
 
 def _get_temesgen_tree_height(
@@ -2391,6 +2495,16 @@ def _merge_saplings_to_trees(tree_df: pd.DataFrame, sapling_df: pd.DataFrame) ->
     return tree_df, sapling_df
 
 
+def _midstory_records_column(entry: str) -> str:
+    """
+    Name the internal column holding the stem records of a midstory entry's subset per plot.
+
+    :param entry: Fixed-name ConPyro midstory entry, one of helper.MIDSTORY_LOAD_ENTRIES.
+    :return: Internal column name; it starts with an underscore, so it is never exported.
+    """
+    return f'_{entry}_records'
+
+
 def _normalize_sapling_inputs(sapling_df: pd.DataFrame) -> pd.DataFrame:
     """
     Normalize sapling counts and DBH before comparisons or height modelling.
@@ -2761,12 +2875,21 @@ def process_trees(
     summary_trees = tree_df.loc[tree_df['ParentGlobalID'].isin(summary_parents['GlobalID'])]
     summary_parents, composition_columns = _calc_stand_composition(summary_parents, summary_trees, gen_conpyro_df)
     summary_parents, stand_columns = _calc_stand_attributes(summary_parents, summary_trees, stand_summary_params)
+    midstory_markers = _calc_midstory_class_empty(
+        summary_parents, summary_trees, sapling_df, stand_summary_params, tree_sampling_params,
+    )
     add_columns = list(dict.fromkeys(composition_columns + stand_columns))
     lookup = summary_parents.set_index('unique_id')
     df = helper.attach_columns(df, {column: df['unique_id'].map(lookup[column]) for column in add_columns})
     keep_columns.extend(add_columns)
     # Preserve measured stand quantities for retained dead stems even when another input is unavailable.
     df[add_columns] = df[add_columns].mask(clear_stand_results, axis=0)
+    # An empty midstory class is established only for selected plots whose stand results are kept
+    midstory_empty = {
+        column: df['unique_id'].map(dict(zip(summary_parents['unique_id'], values))).fillna(False).astype(bool)
+        & ~clear_stand_results & selected
+        for column, values in midstory_markers.items()
+    }
 
     # ### SAVE DATASETS TO OUTPUT FOLDER
     os.makedirs(out_folder, exist_ok=True)
@@ -2794,6 +2917,7 @@ def process_trees(
         '_tree_live_tree_density': df['_tree_live_tree_density'],
         '_tree_live_trees_present': df['_tree_live_trees_present'],
         '_tree_model_unknown_reason': df['_tree_model_unknown_reason'],
+        **midstory_empty,
     }, index=df.index)
     df = _attach_tree_observation_markers(export_df, markers)
     if colliding_plots:
