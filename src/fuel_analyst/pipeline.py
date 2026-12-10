@@ -48,7 +48,8 @@ def _enforce_fixed_stand_summary_metrics(stand_summary_params: dict) -> dict:
     :return: A new dictionary in which every fixed attribute's metrics equal the fixed list, every
         CBD entry holds mean, mean_bawtd, or both (legacy empty requests become ['mean_bawtd']),
         and each fixed-name ConPyro entry holds exactly one metric its source can supply (one of
-        min, max, mean, or mean_bawtd; mean or mean_bawtd for the CBD entries). Entries already
+        min, max, mean, mean_bawtd, or mean_blend; mean or mean_bawtd for the CBD entries,
+        which do not accept mean_blend). Entries already
         correct are returned unchanged; each override is logged once as a warning with issue
         code 'fixed_metrics_overridden' or 'single_metric_overridden'. Raises
         stand_summary_metrics.StandSummaryMetricError when a fixed-name ConPyro entry's source

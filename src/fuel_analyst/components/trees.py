@@ -61,7 +61,8 @@ tree_broadleaf_decay_class_dict = {
 }
 
 # Attributes averaged with a tree weight, in the order of their tree_{att}_wtd (BA product) columns.
-# 'mean' weights them by tree density (per-stem mean), 'mean_bawtd' by basal area.
+# 'mean' weights them by tree density (per-stem mean), 'mean_bawtd' by basal area, and 'mean_blend'
+# averages those two means.
 weighted_attributes = stand_summary_metrics.WEIGHTED_ATTRIBUTES
 
 _PLOT_RADIUS_FIELDS = {
@@ -657,8 +658,9 @@ def _calc_stand_attributes(
 
         :param _att: Resolved att_source of the entry.
         :param _ext: Column-name extension of the attribute's per-area tree column.
-        :param _metric: 'sum', 'min', 'max', 'mean' (density-weighted), or 'mean_bawtd'
-            (BA-weighted); for CBD only the two means.
+        :param _metric: 'sum', 'min', 'max', 'mean' (density-weighted), 'mean_bawtd'
+            (BA-weighted), or 'mean_blend' (the average of the two means); for CBD only 'mean'
+            and 'mean_bawtd'.
         :param _mask: Boolean mask of the summary and size-class subset of tree_df.
         :return: Per-parent values, or None for a metric that is not calculated.
         """
@@ -683,6 +685,11 @@ def _calc_stand_attributes(
                 records = records[records['tree_count'] != 0]
             grouped = records.groupby('ParentGlobalID')[column]
             return grouped.min() if _metric == 'min' else grouped.max()
+        if _metric == stand_summary_metrics.BLEND_METRIC and _att in weighted_attributes:
+            # Average of the two means of the same group, so both carry the same missing-data
+            # masks; a parent missing either mean gets a missing blend
+            return (calc_metric(_att, _ext, 'mean', _mask) +
+                    calc_metric(_att, _ext, 'mean_bawtd', _mask)) / 2
         if _metric in mean_weight_fields and _att in weighted_attributes:
             if _metric == 'mean_bawtd':
                 value = sum_stand_values(records, f'tree_{_att}_wtd')
@@ -707,15 +714,15 @@ def _calc_stand_attributes(
 
         # Means are defined only for the weighted attributes and CBD (a fixed-name entry requesting
         # one was already rejected by enforce_stand_summary_metrics())
-        unsupported = [metric for metric in metrics if metric in mean_weight_fields]
+        unsupported = [metric for metric in metrics if metric in stand_summary_metrics.MEAN_METRICS]
         if att != 'cbd' and att not in weighted_attributes and unsupported:
             logger.warning(
-                "Stand summary '%s' (att_source '%s'): the metrics %s are calculated only for %s and "
-                "cbd and were skipped; the entry's other metrics are kept.",
+                "Stand summary '%s' (att_source '%s'): the metrics %s are calculated only for %s "
+                "(mean and mean_bawtd also for cbd) and were skipped; the entry's other metrics are kept.",
                 att_name, att, unsupported, list(weighted_attributes),
                 extra={'issue_code': 'unsupported_stand_metric'}
             )
-            metrics = [metric for metric in metrics if metric not in mean_weight_fields]
+            metrics = [metric for metric in metrics if metric not in stand_summary_metrics.MEAN_METRICS]
 
         # Get the column name extension based on the attribute type
         if att in ['dens', 'ba']:
