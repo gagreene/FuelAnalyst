@@ -102,7 +102,7 @@ def test_confirmed_empty_plot_has_zero_sums_but_missing_heights(tmp_path):
     assert master.empty
     for field in ('stand_dens_tpha_live_sum', 'stand_ba_m2pha_live_sum'):
         assert result[field].iloc[0] == 0
-    assert result['stand_ht_m_live_mean'].isna().all()
+    assert result['stand_ht_m_live_mean_bawtd'].isna().all()
 
 
 @pytest.mark.parametrize('sapling_flag', ['Y', '', None])

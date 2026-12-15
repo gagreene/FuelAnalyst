@@ -72,8 +72,8 @@ def derive_grass_duff_moisture(df: pd.DataFrame) -> pd.DataFrame:
 
     :param df: Fire results with mc_dmc and optional weather dmc and surface-type columns.
     :return: Copy with missing or nonfinite grass/herb, shrub-proxy, or wheat mc_dmc calculated
-        from finite nonnegative DMC, bounded to 10-200 as in ConPyro's forest moisture path.
-        Existing finite values are preserved.
+        from finite nonnegative DMC, bounded to 10-200 (ConPyro's forest DMC bounds before ConPyro 0.4.0,
+        which bounds forest DMC to 5-250 in its own moisture path). Existing finite values are preserved.
     """
     result = df.copy()
     if 'mc_dmc' not in result:

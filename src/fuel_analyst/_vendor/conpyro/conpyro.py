@@ -17,27 +17,39 @@ from typing import Union, Optional, ClassVar
 from operator import itemgetter
 from .components import LadderFuels, MoistureContent, RothMC, SFC
 from .components.equations import cheney_eqs, cheney_terrain_eqs, conpyro_eqs, ffmc_adj_eqs, grass_eqs, moisture_eqs
-from .components.validation_utils import validate_numeric
+from .components.moisture_content import FOREST_DMC_BOUNDS, FOREST_FFMC_BOUNDS
+from .components.validation_utils import normalize_cf_thresh, validate_numeric
+
+
+def _with_effective_ffmc(method):
+    """Prepare scenario weather once, including when a stage is called directly."""
+    @wraps(method)
+    def stage(self, *args, **kwargs):
+        with self._effective_weather():
+            return method(self, *args, **kwargs)
+    return stage
 
 
 class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
+    _LADDER_COHORT_FIELDS = ('fsg_live_ladder', 'sfc_live_ladder', 'fsg_dead_ladder', 'sfc_dead_ladder')
+    _CROWNING_FIELDS = ('crowning_fsg', 'crowning_sfc_raw', 'crowning_sfc')
+
     # Only documented component inputs/outputs participate in stage state transfer.
     _FOREST_STAGE_CONTRACTS: ClassVar[dict[str, tuple[str, str, str]]] = {
         'run_mc': (
             'season density stand_type ffmc dmc cc',
-            ('mc_ffmc mc_dmc mc_sa use_adjusted_mc '
-             'season density stand_type ffmc dmc cc'),
+            'mc_ffmc mc_dmc mc_sa use_adjusted_mc',
             'mc_inputs_verified mc_return_array month_day model_mcsa _using_forest_codes _forest_moisture_cache'),
         'run_sfc': (
             'fuel_type ffmc bui ffl wfl gfl pct_cnfr cfo_model',
             'ffc_degroot ffc_fbp wfc_fbp sfc_fbp ffc wfc sfc',
             'sfc_inputs_verified sfc_return_array'),
-        'run_ladder_fuels': (
+        '_run_forest_ladder': (
             ('sfc ht_midstry_live ht_midstry_dead cbh_ovrstry cbh_midstry '
              'cfl_midstry dead_branch_fl fmc lat long elevation d0 dj fsg wx_date'),
             ('fsg_live_ladder fsg_dead_ladder sfc_live_ladder sfc_dead_ladder '
-             'sfc fsg cfl_midstry fmc latn d0 dj nd'),
-            'ladder_inputs_verified ladder_return_array'),
+             'crowning_fsg crowning_sfc_raw crowning_sfc latn nd'),
+            'ladder_inputs_verified ladder_return_array multiply_cfl m'),
         'get_roth_mc': (
             'temp rh aspect slope cc site_elev stn_elev time',
             'mc_roth', 'roth_inputs_verified roth_return_array month time_of_day'),
@@ -48,7 +60,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
              'sros_param_a sros_param_b sros_param_c sros_param_d sros_param_e'),
             'sros_params_initialized'),
         '_calculate_forest_cfo': (
-            ('wsv fsg mc_sa sfc cbd cfo_model '
+            ('wsv crowning_fsg mc_sa crowning_sfc cbd cfo_model '
              'cfo_param_b0 cfo_param_b1 cfo_param_b2 cfo_param_b3 cfo_param_b4 cfo_param_b5'),
             ('logit cfo_prob cfo_param_b0 cfo_param_b1 cfo_param_b2 '
              'cfo_param_b3 cfo_param_b4 cfo_param_b5'), 'cfo_params_initialized'),
@@ -58,7 +70,8 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             ('cros_a r0 cac cros_p cros cros_param_b1 cros_param_b2 '
              'cros_param_b3 cros_param_b4'), 'cros_params_initialized'),
         '_calculate_forest_metrics': (
-            'cfo_prob cac stand_type hros cros_a _metrics_density cfl_ovrstry sfc cbd sros_model cros_model cfo_model',
+            ('cfo_prob cf_thresh cac stand_type hros cros_a _metrics_density '
+             'cfl_ovrstry sfc cbd sros_model cros_model cfo_model'),
             'fire_type cfb accel_param cfl cfc tfc', ''),
     }
     _STAGE_NO_COPY_BACK: ClassVar[frozenset[str]] = frozenset({'season', 'density'})
@@ -84,6 +97,9 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self.model_terrain_effects_on_wind = False  # Option to include terrain effects in crown fire rate of spread
         self.model_terrain_effects_on_ffmc = False  # Option to include terrain effects on FFMC
         self.process_ladder = False  # Option to include ladder fuel processing
+        self._ladder_applied = False
+        self._ladder_sfc_stale = False
+        self._ladder_moisture_stale = False
         self.cfo_params_initialized = False  # Flag to indicate if CFI parameters have been initialized
         self.cros_params_initialized = False  # Flag to indicate if CROS parameters have been initialized
         self.sros_params_initialized = False  # Flag to indicate if SROS parameters have been initialized
@@ -93,6 +109,9 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self._season_codes = self._density_codes = None
         self._using_forest_codes = False
         self._forest_moisture_cache = False
+        self._ffmc_publication = None
+        self._sfc_publication = (None, None)
+        self._weather_stage_active = False
         self.ref_array = None  # Reference float array for CCP calculations
         self.ref_int_array = None  # Reference integer array for CCP calculations
         self.logit = None  # Crown Fire Initiation logit
@@ -185,21 +204,74 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         if not self.suppress_messages:
             print(msg)
 
+    @property
+    def process_ladder(self):
+        return self._process_ladder
+
+    @process_ladder.setter
+    def process_ladder(self, enabled):
+        previous = getattr(self, '_process_ladder', None)
+        self._process_ladder = enabled
+        if (getattr(self, '_ladder_reference_mask', None) is not None
+                and isinstance(enabled, bool) and previous is not enabled):
+            self._refresh_reference_mask()
+
+    def _refresh_reference_mask(self):
+        """Use operand-local masks while their terrain or ladder calculation is enabled."""
+        if self._ladder_reference_mask is None:
+            return
+        if self._terrain_reference:
+            local = self.model_terrain_effects_on_wind or self.model_terrain_effects_on_ffmc
+        else:
+            local = self.process_ladder
+        if local != self._reference_is_local:
+            self._set_ladder_reference_mask(local)
+            self._reference_is_local = local
+
+    def _set_ladder_reference_mask(self, enabled):
+        """Switch the legacy first-raster mask without changing physical data."""
+        inherited = self._ladder_reference_mask
+        self.ref_array.mask = self.ref_int_array.mask = False if enabled else inherited
+        for name, (expanded, added) in self._ladder_reference_fields.items():
+            if getattr(self, name) is not expanded:
+                # A replacement measurement supplies its own mask.
+                continue
+            current = mask.getmaskarray(expanded)
+            if enabled:
+                expanded.mask = current & ~added
+            else:
+                self._ladder_reference_fields[name] = (expanded, inherited & ~current)
+                expanded.mask = current | inherited
+        self.cfo_params_initialized = self.cros_params_initialized = self.sros_params_initialized = False
+        self._ladder_applied = False
+        self._ladder_sfc_stale = self._sfc_input is None and self.sfc is not None
+        self._ladder_moisture_stale = self.mc_sa is not None
+
+    def _check_cf_thresh_shape(self, shape):
+        if self.cf_thresh is None or np.isscalar(self.cf_thresh):
+            return
+        try:
+            np.broadcast_to(self.cf_thresh, shape)
+        except ValueError as exc:
+            raise ValueError(f'cf_thresh must broadcast to scenario shape {shape}') from exc
+
     def _check_array(self):
         """Set the output grid from the first array, including a single array."""
         arrays = [getattr(self, name) for name in inspect.signature(self.initialize).parameters
-                  if isinstance(getattr(self, name), np.ndarray)
+                  if name != 'cf_thresh' and isinstance(getattr(self, name), np.ndarray)
                   and getattr(self, name).ndim > 0]
-        self.return_array = bool(arrays)
-        if arrays:
+        threshold_shape = np.shape(self.cf_thresh)
+        self.return_array = bool(arrays or threshold_shape)
+        if self.return_array:
             if len({arr.shape for arr in arrays}) > 1:
                 raise ValueError("All arrays must have the same dimensions.")
-            shape = arrays[0].shape
-            # Curing supplies grid shape but is consumed only by O1 forward
-            # spread. It must never impose a mask on independent components.
+            shape = arrays[0].shape if arrays else threshold_shape
+            self._check_cf_thresh_shape(shape)
+            # Curing, Cheney moisture, and the crown threshold must not impose
+            # a mask on independent components.
             source_item = next(((name, getattr(self, name))
                            for name in inspect.signature(self.initialize).parameters
-                            if name not in ('gcf', 'cheney_mf_override')
+                            if name not in ('gcf', 'cheney_mf_override', 'cf_thresh')
                             and isinstance(getattr(self, name), np.ndarray)
                             and getattr(self, name).ndim > 0), None)
             if source_item is None:
@@ -216,6 +288,18 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
                                 | ~self._raw_missing(first, shape=shape))
                 elif source_name in ('season', 'density', 'dmc'):
                     invalid &= ~self._raw_missing(first, shape=shape)
+                elif source_name == 'ffmc':
+                    # Ambient FFMC can change after initialization.
+                    invalid = np.zeros(shape, dtype=bool)
+                elif source_name in ('slope', 'aspect', 'fsg', 'ht_midstry_live', 'ht_midstry_dead', 'cbh_ovrstry',
+                                     'cbh_midstry', 'cfl_midstry', 'dead_branch_fl', 'fmc',
+                                     'lat', 'long', 'elevation', 'd0', 'dj'):
+                    if not self._domain_policy_active and np.any(invalid):
+                        self._ladder_reference_mask = invalid
+                        self._terrain_reference = source_name in ('slope', 'aspect')
+                    # Validate physical inputs before applying legacy mask
+                    # bits to fields expanded from the scenario reference.
+                    invalid = np.zeros(shape, dtype=bool)
         else:
             invalid = [False]
             shape = (1,)
@@ -345,6 +429,59 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         return mask.array(np.broadcast_to(np.where(missing, 0., raw.data), self.ref_array.shape),
                           mask=np.broadcast_to(missing, self.ref_array.shape), copy=True)
 
+    def _remember_ffmc(self):
+        snapshot = (mask.array(self.ffmc, dtype=float, copy=True)
+                    if isinstance(self.ffmc, np.ndarray) else None)
+        self._ffmc_publication = (self.ffmc, snapshot)
+
+    def _set_ambient_ffmc(self):
+        self._ffmc_base = self._grid_numeric(self.ffmc)
+        self._ffmc_scalar = np.size(self.ffmc) == 1
+
+    def _capture_ambient_ffmc(self):
+        published, snapshot = self._ffmc_publication
+        if self.ffmc is not published:
+            self._set_ambient_ffmc()
+        elif snapshot is not None:
+            raw = mask.asarray(published, dtype=float)
+            changed = raw.data.view(np.uint64) != snapshot.data.view(np.uint64)
+            changed |= mask.getmaskarray(raw) != mask.getmaskarray(snapshot)
+            if np.any(changed):
+                self._ffmc_scalar = raw.size == 1
+                changed = np.broadcast_to(changed, self._ffmc_base.shape)
+                self._ffmc_base[changed] = self._grid_numeric(raw)[changed]
+
+    @contextmanager
+    def _effective_weather(self):
+        if self._weather_stage_active or self._ffmc_publication is None:
+            yield
+            return
+        self._refresh_reference_mask()
+        self._capture_ambient_ffmc()
+        self._weather_stage_active = True
+        try:
+            forest = self.valid_fuel_mask & ~self.grass_mask
+            if np.any(self.grass_mask) or np.any(self.o1_mask):
+                adjusted = self._adjust_surface_ffmc(self._ffmc_base)
+                legacy = mask.clip(adjusted, 80., 97.)
+                self.ffmc = mask.where(forest, mask.clip(adjusted, *FOREST_FFMC_BOUNDS), legacy)
+                grass_o1 = self.grass_mask & self.o1_mask
+                if np.any(grass_o1):
+                    self.ffmc = mask.where(grass_o1, self._o1_ffmc(), self.ffmc)
+            elif self.model_terrain_effects_on_ffmc or self._ffmc_had_terrain:
+                self.ffmc = mask.clip(self._adjust_surface_ffmc(self._ffmc_base),
+                                      *FOREST_FFMC_BOUNDS)
+                if (not self.model_terrain_effects_on_ffmc and self._ffmc_scalar
+                        and not self._other_mc_raster):
+                    self.ffmc = self.ffmc.reshape(-1)[:1]
+            elif self.ffmc is not None:
+                self.ffmc = self._clip_forest_weather(self.ffmc, forest, FOREST_FFMC_BOUNDS)
+            self._ffmc_had_terrain = self.model_terrain_effects_on_ffmc
+            yield
+        finally:
+            self._weather_stage_active = False
+            self._remember_ffmc()
+
     def _raw_missing(self, value, *, shape: tuple | None = None) -> np.ndarray:
         """Locate raw None/NaN values without treating explicit masks as data."""
         raw = mask.atleast_1d(mask.asarray(value))
@@ -457,8 +594,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             if getattr(self, name) is not None:
                 setattr(self, name, self._grid_numeric(getattr(self, name)))
         if self._sfc_input is not None:
-            raw = self._grid_numeric(self._sfc_input)
-            value = mask.where(raw <= 0, 0., mask.minimum(raw, 100.))
+            value = self._grass_sfc_override(self._sfc_input)
             self.sfc = mask.where(self.grass_mask, value, self._grid_numeric(self.sfc))
         elif self.gfl is None and np.any(self.grass_mask & ~self._wheat_mask):
             raise ValueError('gfl is required for computed grass consumption')
@@ -609,12 +745,11 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             # Set negative values to 270 degrees (assuming they represent "flat" terrain)
             self.aspect = mask.where(self.aspect < 0, 270, self.aspect)
 
-        # Verify sfc
-        self.fsg = validate_numeric(self.fsg, 'fsg', use_isfinite=False)
+        # The base gap can be unknown even when sapling geometry is measured.
+        self.fsg = (self._grid_numeric(None) if self.fsg is None else
+                    validate_numeric(self.fsg, 'fsg', use_isfinite=False))
         if self.sfc is not None:
-            self.sfc = validate_numeric(self.sfc, 'sfc', use_isfinite=False)
-            nonpositive = np.isfinite(self.sfc) & (self.sfc <= 0)
-            self.sfc = mask.where(nonpositive, 0., mask.clip(self.sfc, 0.1, 6))
+            self.sfc = self._forest_sfc_override(self.sfc)
 
         # Verify model_terrain_effects_on_wind
         if not isinstance(self.model_terrain_effects_on_wind, bool):
@@ -686,9 +821,25 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             smoothing_wind_axis: Optional[int] = None,
             gcf: float | np.ndarray | None = None,
             cheney_mf_override: float | np.ndarray | None = None,  # Cheney (optional standing dead-fuel Mf %, overrides AM60 per cell)
+            cf_thresh: float | np.ndarray | None = 0.5,  # Crown occurrence probability threshold (0–1)
     ) -> None:
+        """Initialize a ConPyro scenario.
+
+        With process_ladder enabled, crown occurrence and dependent fire
+        type, HROS, CFB and intensity are conditional upper-stage predictions.
+        The ladder calculation preserves physical SFC, stand FSG and midstory
+        load. Its effective gap and consumption are available as crowning_fsg,
+        crowning_sfc_raw and crowning_sfc.
+        """
         self._season_codes = self._density_codes = None
         self._forest_moisture_cache = False
+        self._ladder_applied = False
+        self._ladder_reference_mask = None
+        self._terrain_reference = False
+        self._reference_is_local = True
+        self._ladder_reference_fields = {}
+        self._ladder_sfc_stale = False
+        self._ladder_moisture_stale = False
         # Initialize parent classes
         MoistureContent.__init__(self)
         RothMC.__init__(self)
@@ -751,6 +902,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self.cfo_model = cfo_model  # CCP model type
         self.sros_model = sros_model  # Surface Fire Rate of Spread model type
         self.cros_model = cros_model  # Crown Fire Rate of Spread model type
+        self.cf_thresh = normalize_cf_thresh(cf_thresh)
 
         # Flags
         self.process_ladder = process_ladder  # Whether to process ladder fuels
@@ -792,9 +944,20 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self._domain_policy_active = self._nonfuel_policy_active or bool(np.any(np.isin(self._stand_codes, [10, 20, 21, 22])))
         self._check_array()
         self._set_stand_domain()
-        self._ffmc_base = self._grid_numeric(self.ffmc)
+        self._set_ambient_ffmc()
+        self._other_mc_raster = any(np.size(value) > 1 for value in
+                                    (self.season, self.density, self.stand_type, self.dmc, self.cc))
+        self._ffmc_had_terrain = False
         self._verify_inputs()
         self._broadcast_scalar_inputs()
+        if self._ladder_reference_mask is not None:
+            self._ladder_reference_fields = {
+                name: (getattr(self, name), False) for name in ('cbd', 'cfl_ovrstry')
+            }
+            self._refresh_reference_mask()
+        self._forest_moisture_cache = True
+        self._remember_ffmc()
+        self._sfc_publication = (self.sfc, None)
         self.forest_mask = self.valid_fuel_mask & ~self.grass_mask & ~mask.getmaskarray(self.sros_model)
         self._update_no_burn_mask()
         message = self._stand_sros_warning()
@@ -899,6 +1062,11 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
     def _select_component_input(self, name: str, selection: np.ndarray) -> object:
         """Copy a component value, gathering grid arrays only for a subset."""
         value = getattr(self, name)
+        if name == 'cf_thresh':
+            value = normalize_cf_thresh(value)
+            if isinstance(value, np.ndarray) and not np.all(selection):
+                return np.broadcast_to(value, selection.shape)[selection]
+            return value
         if not isinstance(value, np.ndarray):
             return value
         if value.shape == selection.shape and not np.all(selection):
@@ -935,7 +1103,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             selection = self._forest_stage_selection()
         if method != '_calculate_forest_wind':
             selection &= ~self.grass_mask
-        if method in ('run_ladder_fuels', '_calculate_forest_cfo', '_calculate_forest_crown_ros',
+        if method in ('_run_forest_ladder', '_calculate_forest_cfo', '_calculate_forest_crown_ros',
                       '_calculate_forest_metrics'):
             selection &= ~self.no_burn_mask
         inputs, outputs, metadata = (
@@ -945,7 +1113,14 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             return
         component = copy(self)
         for name, value in vars(self).items():
-            if isinstance(value, np.ndarray):
+            if name == 'cf_thresh':
+                if name in inputs:
+                    component.cf_thresh = self._select_component_input(name, selection)
+            elif isinstance(value, np.ndarray):
+                if name in metadata:
+                    # Scenario-wide configuration, including deprecated ladder
+                    # overrides, keeps its original shape for warning checks.
+                    continue
                 if name in inputs | outputs | {'ref_array', 'ref_int_array'}:
                     setattr(component, name, self._select_component_input(name, selection))
                 else:
@@ -958,11 +1133,13 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         getattr(component, method)(*stage_args)
         # Validation can expand scalar inputs into arrays. Keep those arrays
         # with the validation flags so cached runs retain consistent shapes.
-        state_arrays = (outputs | inputs) - self._STAGE_NO_COPY_BACK
-        if not copy_inputs_back:
-            state_arrays -= inputs
+        state_arrays = (outputs | (inputs if copy_inputs_back else set())) - self._STAGE_NO_COPY_BACK
         if full_grid:
             state_arrays |= {'ref_array', 'ref_int_array'}
+        elif method == 'run_sfc':
+            # Keep the full-grid fuel labels. Scattering numeric codes into
+            # a string array turns them into unrecognized labels on reruns.
+            state_arrays.discard('fuel_type')
         for name in state_arrays:
             value = getattr(component, name, None)
             if isinstance(value, np.ndarray):
@@ -1088,19 +1265,57 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
     def initialize_mc(self, *args, **kwargs):
         # Direct component initialization enables its date/canopy derivation.
         self._forest_moisture_cache = False
+        self._ffmc_publication = None
         self._season_codes = self._density_codes = None
         return super().initialize_mc(*args, **kwargs)
 
+    def _check_cached_mc_weather(self):
+        # The scenario already prepared its domain-specific weather before dispatch.
+        if not self._forest_moisture_cache:
+            super()._check_cached_mc_weather()
+
+    @_with_effective_ffmc
     def run_mc(self):
-        if self.mc_inputs_verified and self._forest_moisture_cache and not self._using_forest_codes:
-            # The forest pipeline restored raw labels, masks and rejected codes.
-            # Validate current inputs for an independent cached component call.
+        if self._forest_moisture_cache and not self._using_forest_codes:
+            # A direct component call also works before the first full run.
+            # Restore the caller's context and reference grid on every exit.
             with self._installed_context(*self._current_moisture_codes()):
                 return super().run_mc()
         return super().run_mc()
 
+    @wraps(SFC.initialize_sfc)
+    def initialize_sfc(self, *args, **kwargs):
+        self._ffmc_publication = None
+        return super().initialize_sfc(*args, **kwargs)
+
+    @_with_effective_ffmc
+    def run_sfc(self, cfo_model):
+        with self._sfc_reference_grid():
+            return super().run_sfc(cfo_model)
+
+    @contextmanager
+    def _sfc_reference_grid(self):
+        if self._ffmc_publication is None:
+            yield
+            return
+        ref_array, ref_int_array = self.ref_array, self.ref_int_array
+        try:
+            yield
+            value = mask.asarray(self.sfc)
+            self.sfc = mask.array(
+                np.broadcast_to(value.data, ref_array.shape),
+                mask=np.broadcast_to(mask.getmaskarray(value), ref_array.shape)
+                     | mask.getmaskarray(ref_array),
+                copy=True)
+            self._sfc_input = None
+            self._remember_sfc()
+        finally:
+            self.ref_array, self.ref_int_array = ref_array, ref_int_array
+
     def _current_moisture_codes(self):
         forest = self.valid_fuel_mask & ~self.grass_mask
+        if self.dmc is not None:
+            self.dmc = self._clip_forest_weather(self.dmc, forest, FOREST_DMC_BOUNDS)
         return tuple(self._classify_context_field(name, codes, forest)[0]
                      for name, codes in self._context_fields())
 
@@ -1136,11 +1351,12 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         with self._installed_context(*self._normalize_forest_context(forest)):
             self._calculate_forest_moisture(forest)
 
-    def _clip_forest_dmc(self, value, forest):
-        """Clip forest DMC while preserving other cells and native shapes."""
+    def _clip_forest_weather(self, value, forest, bounds):
+        """Clip forest weather codes while retaining other cells and native shapes."""
         raw = mask.atleast_1d(mask.asarray(value, dtype=float))
+        lower, upper = bounds
         infinite = np.isinf(raw.data)
-        outside = ((raw < 10.) | (raw > 200.)).filled(False) | infinite
+        outside = ((raw < lower) | (raw > upper)).filled(False) | infinite
         selected = forest & outside
         if not np.any(selected):
             return value
@@ -1149,8 +1365,8 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         if np.all(forest) or (raw.size == 1 and not np.any(self.grass_mask)):
             selected = outside
         # The moisture equations consume the clipped backing data even where
-        # DMC validation masks infinity. Match the component's first run.
-        clipped = mask.array(mask.clip(raw, 10., 200.), mask=infinite)
+        # Component validation masks infinity. Match the component's first run.
+        clipped = mask.array(mask.clip(raw, *bounds), mask=infinite)
         return mask.where(selected, clipped, raw)
 
     def _calculate_forest_moisture(self, forest: np.ndarray) -> None:
@@ -1159,53 +1375,42 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         ffmc_missing = mask.getmaskarray(self._grid_numeric(self.ffmc))
         if not fallback:
             if self.mc_inputs_verified:
-                # DMC can change after the component has cached its validation.
-                self.dmc = self._clip_forest_dmc(self.dmc, forest)
+                # Effective weather codes can change after component validation.
+                self.ffmc = self._clip_forest_weather(self.ffmc, forest, FOREST_FFMC_BOUNDS)
+                self.dmc = self._clip_forest_weather(self.dmc, forest, FOREST_DMC_BOUNDS)
             self._run_forest_stage('run_mc')
             self._mask_invalid_forest_context(forest, ffmc_missing)
             return
         complete = forest & ~self._mc_ffmc_path
         # Missing context chooses R's FFMC scenario. Never synthesize stand
         # covariates merely to satisfy the standalone adjusted-MC component.
-        for name in ('ffmc', 'dmc'):
+        for name, bounds in (('ffmc', FOREST_FFMC_BOUNDS), ('dmc', FOREST_DMC_BOUNDS)):
             raw = mask.atleast_1d(mask.asarray(getattr(self, name)))
             missing = self._raw_missing(raw, shape=raw.shape)
             value = mask.array(np.where(missing, 0., raw.data).astype(float), mask=missing)
             value = validate_numeric(value, name)
-            if name == 'dmc':
-                value = self._clip_forest_dmc(value, forest)
-            elif not self.mc_inputs_verified:
-                # Retain the component's first-run FFMC clipping and shape.
-                if np.all(forest) or (value.size == 1 and not np.any(self.grass_mask)):
-                    value = mask.clip(value, 80., 97.)
-                elif value.shape == forest.shape:
-                    value = mask.where(forest, mask.clip(value, 80., 97.), value)
-                elif value.size == 1 and np.any((value < 80.) | (value > 97.)):
-                    grid = self._grid_numeric(value)
-                    value = mask.where(forest, mask.clip(grid, 80., 97.), grid)
-            setattr(self, name, value)
+            setattr(self, name, self._clip_forest_weather(value, forest, bounds))
         self._run_forest_stage('run_mc', selection=complete, copy_inputs_back=False)
         # Enforce fallback bounds on the consumed grid regardless of native
         # input layout, including shared scalars on forest/nonfuel grids.
-        ffmc = mask.clip(self._grid_numeric(self.ffmc), 80., 97.)
+        ffmc = mask.clip(self._grid_numeric(self.ffmc), *FOREST_FFMC_BOUNDS)
         selected_mc = mask.array(
-            moisture_eqs.calc_mc_ffmc(np.zeros(self.ref_array.shape), ffmc.filled(80.)),
+            moisture_eqs.calc_mc_ffmc(np.zeros(self.ref_array.shape), ffmc.filled(FOREST_FFMC_BOUNDS[0])),
             mask=mask.getmaskarray(ffmc) | ~forest)
         self.mc_ffmc = mask.where(self._mc_ffmc_path, selected_mc,
                                   self._grid_numeric(self.mc_ffmc))
         self.mc_sa = mask.where(self._mc_ffmc_path, selected_mc,
                                 self._grid_numeric(self.mc_sa))
-        dmc = mask.clip(self._grid_numeric(self.dmc), 10., 200.)
+        dmc = mask.clip(self._grid_numeric(self.dmc), *FOREST_DMC_BOUNDS)
         self.mc_dmc = mask.array(
-            moisture_eqs.calc_mc_dmc(np.zeros(self.ref_array.shape), dmc.filled(10.)),
+            moisture_eqs.calc_mc_dmc(np.zeros(self.ref_array.shape), dmc.filled(FOREST_DMC_BOUNDS[0])),
             mask=mask.getmaskarray(dmc) | ~forest)
         adjusted = getattr(self, 'use_adjusted_mc', None)
         if adjusted is None:
             adjusted = mask.masked_all(self.ref_array.shape, dtype=bool)
         self.use_adjusted_mc = mask.where(self._mc_ffmc_path, False, adjusted)
         self._mask_invalid_forest_context(forest, ffmc_missing)
-        # The full-grid native inputs above are now normalized too. Repeated
-        # terrain runs retain the ordinary component's validation/clip timing.
+        # The full-grid native inputs above are now normalized too.
         self.mc_inputs_verified = True
 
     def _run_forest_sfc(self) -> None:
@@ -1213,13 +1418,15 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self._run_forest_stage('run_sfc', self.cfo_model)
 
     def _run_forest_ladder(self) -> None:
-        self._run_forest_stage('run_ladder_fuels')
+        # Forest and burning selection has already been applied by the adapter.
+        # Supply the stage shape even when every measurement is scalar.
+        self.run_ladder_fuels(eligible=np.broadcast_to(True, self.ref_array.shape))
 
     def _run_forest_roth(self) -> None:
         self._run_forest_stage('get_roth_mc')
 
     def _process_forest_cfo(self) -> None:
-        self._run_forest_stage('_calculate_forest_cfo')
+        self._run_forest_stage('_calculate_forest_cfo', copy_inputs_back=False)
 
     def _process_forest_crown_ros(self) -> None:
         # Mixed-grid composition and later CFIS moisture can replace the array.
@@ -1227,19 +1434,28 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         if mask.is_masked(self.mc_sa):
             self.mc_sa = mask.array(self.mc_sa, copy=True)
             self.mc_sa.data[mask.getmaskarray(self.mc_sa)] = 1.
-        self._run_forest_stage('_calculate_forest_crown_ros')
+        self._run_forest_stage('_calculate_forest_crown_ros', copy_inputs_back=False)
 
     def process_cfo(self) -> None:
         """
         Function to process Crown Fire Occurrence (CFO) calculations.
         :return:
         """
+        self._refresh_reference_mask()
+        if self._ladder_moisture_stale:
+            self.process_mc_sa()
+            self.process_roth_mc()
+        if self._ladder_sfc_stale:
+            self.process_sfc()
+        if not self.process_ladder or not self._ladder_applied:
+            self._update_no_burn_mask()
+            self._use_base_crowning_inputs()
         self._process_wind()
         self._process_forest_cfo()
 
     def _process_wind(self) -> None:
         """Calculate shared wind and indices on the original scenario grid."""
-        self._run_forest_stage('_calculate_forest_wind')
+        self._run_forest_stage('_calculate_forest_wind', copy_inputs_back=False)
 
     def _calculate_forest_wind(self) -> None:
         self._log('[ConPyro] process_cfo: calculating FFMC function...')
@@ -1312,7 +1528,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self._log('\t[ConPyro] process_cfo: calculating crown fire occurrence probability...')
         if not self.cfo_params_initialized:
             self.get_cfo_params()
-        self.logit = conpyro_eqs.calc_logit(self.wsv, self.fsg, self.mc_sa, self.sfc,
+        self.logit = conpyro_eqs.calc_logit(self.wsv, self.crowning_fsg, self.mc_sa, self.crowning_sfc,
                                             self.cfo_model, self.cfo_param_b0, self.cfo_param_b1,
                                             self.cfo_param_b2, self.cfo_param_b3, self.cfo_param_b4,
                                             self.cfo_param_b5)
@@ -1336,6 +1552,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         return
 
     def process_fire_metrics(self) -> None:
+        self._check_cf_thresh_shape(self.ref_array.shape)
         if self._using_forest_codes:
             density = self._density_codes
         else:
@@ -1356,7 +1573,8 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
 
     def _calculate_forest_metrics(self) -> None:
         # Calculate fire type and mask invalid areas
-        self.fire_type = conpyro_eqs.calc_fire_type(self.cfo_prob, self.cac)
+        self.fire_type = conpyro_eqs.calc_fire_type(self.cfo_prob, self.cac, cf_thresh=self.cf_thresh)
+        self.fire_type = mask.where(self.cbd == 0, 1, self.fire_type)
         self.fire_type = mask.array(self.fire_type,
             mask=mask.getmaskarray(self.fire_type) | mask.getmaskarray(self.hros)
                  | mask.getmaskarray(self.cfo_prob) | mask.getmaskarray(self.sros_model)
@@ -1382,10 +1600,44 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self.tfc = conpyro_eqs.calc_tfc(self.sfc, self.cfc)
         return
 
+    def _clear_ladder_outputs(self) -> None:
+        self._ladder_applied = False
+        self.latn = self.nd = None
+        for field in self._LADDER_COHORT_FIELDS + self._CROWNING_FIELDS:
+            setattr(self, field, None)
+
+    def _use_base_crowning_inputs(self) -> None:
+        """Publish independent physical-input snapshots for direct occurrence."""
+        self._clear_ladder_outputs()
+        excluded = self.no_burn_mask | self.grass_mask
+
+        def snapshot(value):
+            raw = mask.asarray(np.nan if value is None else value, dtype=float)
+            missing = excluded | mask.getmaskarray(raw) | ~np.isfinite(raw.data)
+            return mask.array(np.broadcast_to(raw.data, excluded.shape), mask=missing, copy=True)
+
+        self.crowning_fsg = snapshot(self.fsg)
+        self.crowning_sfc_raw = snapshot(self.sfc)
+        self.crowning_sfc = self.crowning_sfc_raw.copy()
+
     def process_ladder_fuels(self) -> None:
-        if self.process_ladder:
-            self._run_forest_ladder()
-        return
+        """Prepare conditional upper-stage inputs for the current burning forest."""
+        if self._ladder_sfc_stale:
+            self.process_sfc()
+        self._update_no_burn_mask()
+        if not self.process_ladder:
+            self._use_base_crowning_inputs()
+            return
+        self._clear_ladder_outputs()
+        self._run_forest_stage('_run_forest_ladder', copy_inputs_back=False)
+        if self.crowning_sfc is None:
+            # Empty selection. Broadcast immutable missing results without
+            # allocating seven full rasters of unused data.
+            shape = self.ref_array.shape
+            for field in self._LADDER_COHORT_FIELDS + self._CROWNING_FIELDS:
+                setattr(self, field, mask.array(np.broadcast_to(np.nan, shape),
+                                                mask=np.broadcast_to(True, shape)))
+        self._ladder_applied = True
 
     def process_roth_mc(self) -> None:
         cfis_mask = mask.filled(self.cfo_model == 10, False) & ~self.grass_mask
@@ -1394,13 +1646,13 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             self.mc_sa[cfis_mask] = self.mc_roth[cfis_mask]
         return
 
+    @_with_effective_ffmc
     def process_mc_sa(self) -> None:
         self._season_codes = self._density_codes = None
         if np.any(self.grass_mask) or np.any(self.o1_mask):
             self._process_surface_moisture()
+            self._ladder_moisture_stale = False
             return
-        if self.model_terrain_effects_on_ffmc:
-            self.ffmc = ffmc_adj_eqs.adjust_ffmc_for_terrain(self.ffmc, self.slope, self.aspect)
         self._run_forest_moisture()
         # Component calculations may use a scalar grid; retain the scenario grid.
         for name in ('mc_ffmc', 'mc_dmc', 'mc_sa'):
@@ -1411,6 +1663,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
                      | mask.getmaskarray(self.ref_array),
                 copy=True))  # broadcast_to is read-only; CFIS assigns into mc_sa in place
         self.sros_mc_ffmc = mask.array(self.mc_ffmc, copy=True)
+        self._ladder_moisture_stale = False
         return
 
     def _adjust_surface_ffmc(self, value):
@@ -1423,18 +1676,19 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         return mask.array(adjusted, mask=mask.getmaskarray(value)
                           | mask.getmaskarray(slope) | mask.getmaskarray(aspect))
 
+    def _o1_ffmc(self):
+        return self._adjust_surface_ffmc(
+            grass_eqs.normalize_grass_input(self._ffmc_base, 'ffmc'))
+
     def _process_surface_moisture(self):
-        adjusted = self._adjust_surface_ffmc(self._ffmc_base)
-        self.ffmc = mask.where(self.grass_mask, adjusted, mask.clip(adjusted, 80., 97.))
         if np.any(self.valid_fuel_mask & ~self.grass_mask):
             self._run_forest_moisture()
         for name in ('mc_ffmc', 'mc_dmc', 'mc_sa'):
             setattr(self, name, self._grid_numeric(getattr(self, name)))
-        o1_ffmc = self._adjust_surface_ffmc(
-            grass_eqs.normalize_grass_input(self._ffmc_base, 'ffmc'))
+        # Forced O1 on forest has its own surface stream and forest FFMC readback.
+        o1_ffmc = self._o1_ffmc() if np.any(self.o1_mask & ~self.grass_mask) else self.ffmc
         o1_mc = grass_eqs.calc_grass_mc_ffmc(o1_ffmc)
-        legacy_ffmc = mask.clip(adjusted, 80., 97.)
-        legacy_mc = 147.2 * (101. - legacy_ffmc) / (59.5 + legacy_ffmc)
+        legacy_mc = 147.2 * (101. - self.ffmc) / (59.5 + self.ffmc)
         grass_mc = mask.where(self.o1_mask, o1_mc, legacy_mc)
         self.mc_ffmc = mask.where(self.grass_mask, grass_mc, self.mc_ffmc)
         self.mc_sa = mask.where(self.grass_mask, grass_mc, self.mc_sa)
@@ -1442,12 +1696,10 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         if previous is None:
             previous = mask.masked_all(self.ref_array.shape, dtype=bool)
         self.use_adjusted_mc = mask.where(self.grass_mask, False, previous)
-        self.ffmc = mask.where(self.grass_mask,
-                               mask.where(self.o1_mask, o1_ffmc, legacy_ffmc),
-                               self._grid_numeric(self.ffmc))
         self.sros_mc_ffmc = mask.where(self.o1_mask, o1_mc, self.mc_ffmc)
 
     def process_ros(self) -> None:
+        self._check_cf_thresh_shape(self.ref_array.shape)
         # Get SROS parameters
         if not self.sros_params_initialized:
             self.get_sros_params()
@@ -1477,22 +1729,25 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         self._apply_nonfuel_outputs()
 
         # Calculate head fire rate of spread
+        canopy_free = self.cbd == 0
         if self.smooth_ros:
             # Apply smoothing if requested
             smoothing = (self.sros, self.cros_p, self.cros_a, self.cfo_prob, self.cac)
-            excluded = self.grass_mask | self.no_burn_mask
+            excluded = self.grass_mask | self.no_burn_mask | mask.filled(canopy_free, False)
             if np.any(excluded):
                 smoothing = tuple(mask.array(value,
                     mask=mask.getmaskarray(value) | excluded, copy=False)
                     for value in smoothing)
             self.hros = conpyro_eqs.calc_ros_smooth(
                 *smoothing,
-                wind_axis=self.smoothing_wind_axis)
+                wind_axis=self.smoothing_wind_axis,
+                cf_thresh=self.cf_thresh)
         else:
-            self.hros = conpyro_eqs.calc_hros(self.sros, self.cros, self.cfo_prob)
+            self.hros = conpyro_eqs.calc_hros(
+                self.sros, self.cros, self.cfo_prob, cf_thresh=self.cf_thresh)
 
         # Canopy-free cells use surface spread, including when smoothing is enabled.
-        self.hros = mask.where(self.cbd == 0, self.sros, self.hros)
+        self.hros = mask.where(canopy_free, self.sros, self.hros)
 
         # Calculate backing fire rate of spread and mask invalid areas
         self.bros = conpyro_eqs.calc_bros(self.sros_bisi, surface_sfc, self.sros_model,
@@ -1525,8 +1780,47 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
         # Calculate crown fire rate of spread and mask invalid areas
         self.cros = conpyro_eqs.calc_cros(self.cros_a, self.cros_p, self.cac)
 
+    def _remember_sfc(self):
+        """Keep a readback snapshot only while consumption is model-computed."""
+        snapshot = self.sfc.copy() if self._sfc_input is None and isinstance(self.sfc, np.ndarray) else None
+        self._sfc_publication = (self.sfc, snapshot)
+
+    @staticmethod
+    def _forest_sfc_override(value):
+        sfc = validate_numeric(value, 'sfc', use_isfinite=False)
+        nonpositive = np.isfinite(sfc) & (sfc <= 0)
+        return mask.where(nonpositive, 0., mask.clip(sfc, 0.1, 6))
+
+    def _grass_sfc_override(self, value):
+        raw = self._grid_numeric(value)
+        return mask.where(raw <= 0, 0., mask.minimum(raw, 100.))
+
+    def _capture_sfc_override(self):
+        published, snapshot = self._sfc_publication
+        if self.sfc is published:
+            if snapshot is None:
+                return
+            current = mask.asarray(self.sfc)
+            if (np.array_equal(mask.getmaskarray(current), mask.getmaskarray(snapshot))
+                    and np.array_equal(current.data, snapshot.data, equal_nan=True)):
+                return
+        # Replacements and edits to computed readback are explicit overrides.
+        # None resumes model computation.
+        self._sfc_input = self.sfc
+        if self.sfc is not None:
+            forest = self._grid_numeric(self._forest_sfc_override(self.sfc))
+            if np.any(self.grass_mask):
+                self.sfc = mask.where(self.grass_mask, self._grass_sfc_override(self.sfc), forest)
+            else:
+                self.sfc = forest
+        self._sfc_publication = (self.sfc, None)
+
+    @_with_effective_ffmc
     def process_sfc(self) -> None:
-        if self.sfc is None:
+        self._ladder_applied = False
+        self._capture_sfc_override()
+        if self._sfc_input is None and (self.sfc is None or self._ladder_sfc_stale
+                                       or np.any(mask.filled(self.cfo_model == 10, False))):
             ref_array, ref_int_array = self.ref_array, self.ref_int_array
             self._run_forest_sfc()
             value = mask.asarray(self.sfc)
@@ -1536,8 +1830,11 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
                      | mask.getmaskarray(ref_array),
                 copy=True)
             self.ref_array, self.ref_int_array = ref_array, ref_int_array
+        self._ladder_sfc_stale = False
         if np.any(self.grass_mask) and self._sfc_input is None:
             self.sfc = mask.where(self.grass_mask, self.gfl, self._grid_numeric(self.sfc))
+        if self.sfc is not self._sfc_publication[0]:
+            self._remember_sfc()
         return
 
     def return_params(self, out_request: list) -> list:
@@ -1597,29 +1894,43 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             return np.nan
 
         if self.return_array:
-            return [_filled(getattr(self, var, np.nan)) for var in out_request]
+            return [np.full(self.ref_array.shape, np.nan)
+                    if var in self._LADDER_COHORT_FIELDS and getattr(self, var) is None
+                    else _filled(getattr(self, var, np.nan)) for var in out_request]
         else:
             return [np.asarray(_filled(getattr(self, var, np.nan))).item()
                     for var in out_request]
 
     def _update_no_burn_mask(self) -> None:
-        self.no_burn_mask = self.nonfuel_mask.copy()
+        no_burn = self.nonfuel_mask.copy()
         if self.sfc is not None:
             value = mask.asarray(self.sfc)
             zero = (np.isfinite(value.data) & (value.data <= 0)
                     & ~mask.getmaskarray(value))
-            self.no_burn_mask |= np.broadcast_to(zero, self.ref_array.shape)
+            no_burn |= np.broadcast_to(zero, self.ref_array.shape)
+        if hasattr(self, 'no_burn_mask') and not np.array_equal(no_burn, self.no_burn_mask):
+            # Crown coefficients and unfilled diagnostics belong to the
+            # previous compact selection when physical consumption changes.
+            self.cfo_params_initialized = self.cros_params_initialized = False
+            self.logit = self.r0 = None
+        self.no_burn_mask = no_burn
 
     def _apply_nonfuel_outputs(self) -> None:
         """Known non-fuel/no consumption is zero, not missing fire behavior."""
         if not np.any(self.no_burn_mask) and not np.any(self.grass_mask):
             return
+        published, snapshot = self._sfc_publication
+        sfc_was_published = self.sfc is published
         for name in ('sros', 'hros', 'bros', 'sfc', 'tfc', 'cfo_prob', 'cros_a',
                      'cros_p', 'cros', 'cac', 'cfb', 'cfl', 'cfc', 'sfi', 'cfi', 'hfi'):
             value = getattr(self, name, None)
             if value is None:
                 value = mask.masked_all(self.ref_array.shape, dtype=float)
             setattr(self, name, mask.where(self.no_burn_mask, 0., value))
+        if sfc_was_published:
+            if snapshot is not None:
+                snapshot[self.no_burn_mask] = 0.
+            self._sfc_publication = (self.sfc, snapshot)
         value = self.fire_type
         if value is None:
             value = mask.masked_all(self.ref_array.shape, dtype=np.int8)
@@ -1640,9 +1951,7 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
                     mask=mask.getmaskarray(value) | self.grass_mask))
         for name in ('accel_param', 'wsv', 'raz', 'fF', 'fW', 'bfw', 'isi', 'bisi',
                      'sros_isi', 'sros_bisi', 'sros_mc_ffmc', 'sf', 'isz', 'isf', 'mc_ffmc', 'mc_dmc',
-                     'mc_sa', 'mc_roth', 'use_adjusted_mc', 'logit', 'r0',
-                     'fsg_live_ladder', 'fsg_dead_ladder', 'sfc_live_ladder',
-                     'sfc_dead_ladder', 'latn', 'nd'):
+                     'mc_sa', 'mc_roth', 'use_adjusted_mc', 'logit', 'r0', 'latn', 'nd'):
             value = getattr(self, name, None)
             if value is None:
                 value = mask.masked_all(self.ref_array.shape, dtype=float)
@@ -1654,13 +1963,16 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
                     mask=np.broadcast_to(mask.getmaskarray(value), self.ref_array.shape)
                          | self.nonfuel_mask, copy=True))
 
+    @_with_effective_ffmc
     def run_conpyro(self) -> None:
+        self._check_cf_thresh_shape(self.ref_array.shape)
         self._season_codes = self._density_codes = None
         # Weather/override fields may be updated between runs, including in place.
         # Each public call validates once, then shares Mf across head/back/heat.
         if np.any(self._cheney_mask):
             self._prepare_cheney_inputs()
         if not np.any(self.valid_fuel_mask):
+            self.process_ladder_fuels()
             self._apply_nonfuel_outputs()
             return
         self._log('[ConPyro] Starting run_conpyro...')
@@ -1675,10 +1987,12 @@ class ConPyro(MoistureContent, RothMC, SFC, LadderFuels):
             # These are still valid fuel stands with observable weather, even
             # though there is no consumption and no crown/ladder work to run.
             self._process_wind()
+            self.process_ladder_fuels()
             self._apply_nonfuel_outputs()
             return
         self._log('[ConPyro] Step 4/8: process_ladder_fuels')
-        self.process_ladder_fuels()
+        if self.process_ladder:
+            self.process_ladder_fuels()
         self._log('[ConPyro] Step 5/8: process_cfo')
         self.process_cfo()
         self._apply_nonfuel_outputs()

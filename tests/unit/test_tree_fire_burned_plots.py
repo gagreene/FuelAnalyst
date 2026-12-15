@@ -121,8 +121,8 @@ def test_stand_flame_length_is_missing_for_unburned_plots_and_includes_zero_valu
 
     result = _stand_means(tree_df, ['burned', 'unburned'], 'flame_length')
 
-    assert result.loc['burned', 'stand_flame_length_m_mean'] == pytest.approx(0.9)
-    assert np.isnan(result.loc['unburned', 'stand_flame_length_m_mean'])
+    assert result.loc['burned', 'stand_flame_length_m_mean_bawtd'] == pytest.approx(0.9)
+    assert np.isnan(result.loc['unburned', 'stand_flame_length_m_mean_bawtd'])
     assert np.isnan(result.loc['unburned', 'stand_flame_length_m_min'])
     assert np.isnan(result.loc['unburned', 'stand_flame_length_m_max'])
 
@@ -159,7 +159,8 @@ def test_stand_mean_is_unchanged_when_every_tree_has_a_value() -> None:
 
     result = _stand_means(tree_df, ['p'], 'cbh')
 
-    assert result.loc['p', 'stand_cbh_m_mean'] == pytest.approx((4.0 * 10 + 2.0 * 5) / 15)
+    assert result.loc['p', 'stand_cbh_m_mean'] == pytest.approx(3.0)  # per-stem (density-weighted) mean
+    assert result.loc['p', 'stand_cbh_m_mean_bawtd'] == pytest.approx((4.0 * 10 + 2.0 * 5) / 15)  # 10/3
 
 
 def test_stand_cbd_crown_depth_mean_ignores_the_basal_area_of_trees_without_a_crown_depth() -> None:

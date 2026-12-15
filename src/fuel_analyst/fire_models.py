@@ -6,13 +6,14 @@ Created on Sun Feb 2, 11:15:00 2026
 """
 __author__ = ['Gregory A. Greene']
 
+import inspect
 import logging
 import math
 import numbers
 import os
 from contextlib import nullcontext
 from datetime import date
-from numpy import array, column_stack, full, isfinite, ma, nan
+from numpy import array, asarray, bool_, column_stack, full, isfinite, ma, nan
 import pandas as pd
 from tempfile import TemporaryDirectory
 from typing import Optional
@@ -21,11 +22,11 @@ from .components import error_handling
 from .components import fofem_units
 from .components import fofem_moisture
 from .components import helper
+from .components import season_calendar
 
 # Re-export the public fire-modelling defaults.
 from .components._default_configs import FLAME_COMPONENT_COLUMNS, default_fire_modelling_dict
 from ._vendor.conpyro import conpyro
-from ._vendor.conpyro.components.equations.moisture_eqs import calc_season
 from ._vendor.conpyro.components.surface_fuel_consumption import SFC
 import flame_components as fc
 import tqdm
@@ -335,6 +336,37 @@ def _calc_flame_depth(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def _conpyro_supports(parameter: str) -> bool:
+    """
+    Check whether the bundled ConPyro's initialize() accepts a keyword.
+
+    Settings that only newer ConPyro releases accept (such as cf_thresh) are passed only when the vendored copy
+    declares them, so the wrapper keeps working with the older copy until ConPyro is vendored again.
+
+    :param parameter: Keyword name of conpyro.ConPyro.initialize().
+    :return: True when initialize() declares the keyword.
+    """
+    return parameter in inspect.signature(conpyro.ConPyro.initialize).parameters
+
+
+def _get_cf_thresh(subset_df: pd.DataFrame, input_params: dict):
+    """
+    Return the crown fire occurrence probability threshold of one ConPyro run.
+
+    :param subset_df: ConPyro input rows of the run, in the order passed to ConPyro.
+    :param input_params: ConPyro input parameter dictionary; a missing or None cf_thresh (dictionaries written
+        before the setting existed) means 0.5.
+    :return: The scalar threshold, or for "use_csv" a float array aligned row by row with subset_df whose blank
+        cells stay NaN (ConPyro uses 0.5 for a missing threshold). Values are checked by _validate_cf_thresh().
+    """
+    threshold = input_params.get('cf_thresh', 0.5)
+    if threshold is None:
+        return 0.5
+    if isinstance(threshold, str) and threshold == 'use_csv':
+        return pd.to_numeric(subset_df['cf_thresh'], errors='coerce').to_numpy(dtype=float)
+    return float(threshold)
+
+
 def _get_fofem_fire_csv(fire_csv_path: str, out_dir: str, plot_id_col: str) -> Optional[str]:
     """
     Exclude explicitly non-burning scenarios from a FOFEM stage's fire inputs.
@@ -456,6 +488,48 @@ def _log_cfis_fuel_type_issues(df: pd.DataFrame, input_params: dict, plot_id_col
         )
 
 
+def _log_csv_season_issues(df: pd.DataFrame, input_params: dict, plot_id_col: str = 'unique_id') -> None:
+    """
+    Log a warning for each plot with rows whose "use_csv" moisture season cannot be resolved.
+
+    The season of each row comes from the conpyro_season column, a canonical label in the older season column, or
+    the weather date (see season_calendar.resolve_csv_seasons()). A row with none of these is run without a season,
+    so ConPyro falls back to FFMC-only moisture for it. The check runs here, in the parent process, because log
+    records raised inside the ConPyro worker processes are not collected. One warning is written per plot and reason,
+    with the number of affected rows.
+
+    :param df: ConPyro input DataFrame, with conpyro_season and/or season columns.
+    :param input_params: ConPyro input parameter dictionary (season and wx_date).
+    :param plot_id_col: Name of the plot ID column (conpyro_params['plot_id_col_name']); the warnings are tagged with
+        its values as the plot unique ID.
+    :return: None. Logs warnings through error_handling.
+    """
+    if input_params.get('season') != 'use_csv' or df.empty:
+        return
+    wx_setting = input_params.get('wx_date')
+    if wx_setting == 'use_csv':
+        date_options = [None]
+    else:
+        date_options = list(wx_setting) if isinstance(wx_setting, (list, tuple)) else [wx_setting]
+    counts = {}
+    for wx_date in date_options:
+        _, reasons = season_calendar.resolve_csv_seasons(df, wx_date)
+        unusable = reasons.ne('')
+        if not unusable.any():
+            continue
+        ids = (df.loc[unusable, plot_id_col] if plot_id_col in df.columns
+               else pd.Series(pd.NA, index=df.index[unusable]))
+        for unique_id, reason in zip(ids, reasons[unusable]):
+            counts[(unique_id, reason)] = counts.get((unique_id, reason), 0) + 1
+    for (unique_id, reason), rows in counts.items():
+        logger.warning(
+            f'ConPyro season unresolved for {rows} row(s): {reason}. These rows run without a season, so ConPyro '
+            f'uses FFMC-only moisture for them. Supply a conpyro_season column (Sp, Sp-Su, Su, or F) or a valid '
+            f'wx_date.',
+            extra={'unique_id': unique_id, 'issue_code': 'conpyro_season_unresolved'},
+        )
+
+
 def _log_missing_by_surface_inputs(df: pd.DataFrame, plot_id_col: str) -> None:
     """
     Report unusable inputs to explicit BY consumption before worker dispatch.
@@ -560,6 +634,47 @@ def _log_skipped_empty_stand_plots(
         )
 
 
+def _log_unknown_ladder_inputs(df: pd.DataFrame, input_params: dict, plot_id_col: str = 'unique_id') -> None:
+    """
+    Log a warning for each plot whose ladder fuel cohorts are unknown when ladder processing is on.
+
+    A known zero load marks an absent cohort, even when its geometry is blank. A blank load, or a positive load
+    with blank geometry, leaves the cohort unknown, so ConPyro cannot calculate the ladder-conditional crowning
+    inputs of those scenarios. The inputs are passed to ConPyro unchanged; nothing is filled in.
+
+    :param df: ConPyro input DataFrame after stand and surface-model filtering.
+    :param input_params: ConPyro input parameter dictionary (process_ladder).
+    :param plot_id_col: Name of the plot ID column (conpyro_params['plot_id_col_name']); the warnings are tagged
+        with its values as the plot unique ID.
+    :return: None. Logs one warning per plot and cohort through error_handling.
+    """
+    if not input_params.get('process_ladder') or df.empty:
+        return
+    # Ladder fuels apply to the burning forest domain only
+    surface_type = df.get('surface_fuel_type', pd.Series('forest', index=df.index)).fillna('forest')
+    nonfuel = pd.to_numeric(df.get('stand_type', pd.Series(nan, index=df.index)), errors='coerce').eq(0)
+    forest = surface_type.eq('forest') & ~nonfuel
+    cohorts = {
+        'live sapling': ('cfl_midstry', ['ht_midstry_live', 'cbh_midstry', 'cbh_ovrstry']),
+        'small snag': ('dead_branch_fl_midstry', ['ht_midstry_dead']),
+    }
+    ids = df[plot_id_col] if plot_id_col in df.columns else pd.Series(pd.NA, index=df.index)
+    for cohort, (load_column, geometry) in cohorts.items():
+        if load_column not in df or any(column not in df for column in geometry):
+            continue
+        load = pd.to_numeric(df[load_column], errors='coerce')
+        blank_geometry = df[geometry].apply(pd.to_numeric, errors='coerce').isna().any(axis=1)
+        unknown = forest & (load.isna() | (load.gt(0) & blank_geometry))
+        for unique_id, rows in df.loc[unknown].groupby(ids[unknown], dropna=False):
+            logger.warning(
+                f'The {cohort} ladder cohort is unknown for {len(rows)} scenario(s): {load_column} is blank, or '
+                f'positive with blank {", ".join(geometry)}. ConPyro cannot calculate the ladder-conditional crown '
+                f'fire occurrence of these scenarios. A zero load marks an absent cohort; regenerate the ConPyro '
+                f'input from the observations to resolve unknown loads.',
+                extra={'unique_id': unique_id, 'issue_code': 'conpyro_ladder_inputs_unknown'},
+            )
+
+
 def _merge_fofem_scenarios(df: pd.DataFrame, effects: pd.DataFrame) -> pd.DataFrame:
     """
     Attach fire-effects results to the scenario that produced them.
@@ -575,6 +690,17 @@ def _merge_fofem_scenarios(df: pd.DataFrame, effects: pd.DataFrame) -> pd.DataFr
     result_columns = [column for column in effects if column not in df]
     results = effects[result_columns].assign(**{scenario_column: scenario_ids})
     return df.merge(results, on=scenario_column, how='left', validate='one_to_one')
+
+
+def _numeric_column(subset_df: pd.DataFrame, column: str):
+    """
+    Return one ConPyro input column as a float array, row by row.
+
+    :param subset_df: ConPyro input rows of the run, in the order passed to ConPyro.
+    :param column: Column to convert.
+    :return: Float array aligned with subset_df; blank and nonnumeric cells are NaN (unknown), never zero.
+    """
+    return pd.to_numeric(subset_df[column], errors='coerce').to_numpy(dtype=float)
 
 
 def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
@@ -616,7 +742,11 @@ def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
     cp = conpyro.ConPyro()
     season = input_params['season']
     if season == 'use_csv':
-        season = subset_df['season'].to_numpy(dtype=str)
+        # Prefer the dedicated conpyro_season column; an older merged CSV carries only the three-season FBP label in
+        # season, so those rows take the ConPyro season of their weather date. A row with no usable season (logged by
+        # _log_csv_season_issues() before the run) gets a missing season, which ConPyro handles with its FFMC fallback.
+        csv_seasons, _ = season_calendar.resolve_csv_seasons(subset_df)
+        season = csv_seasons.map(season_calendar.CONPYRO_SEASON_CODES).to_numpy(dtype=float)
     elif season is None and wx_date is not None:
         # ConPyro 0.3 uses FFMC-only moisture when season is absent.
         # Preserve FuelAnalyst's date-based default for a supplied weather date.
@@ -624,11 +754,16 @@ def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
             wx_day = date.fromisoformat(str(wx_date))
         except ValueError as error:
             raise ValueError('wx_date must be formatted as: YYYYMMDD') from error
-        season = calc_season(array(0), wx_day.month * 100 + wx_day.day, cp.season_cutoff_dates_dict).item()
+        season = season_calendar.calc_conpyro_season(wx_day.month * 100 + wx_day.day)
     grass_load = subset_df['herbaceous_fuel_load'].copy()
     surface_type = subset_df.get('surface_fuel_type', pd.Series('', index=subset_df.index))
     shrub_proxy = surface_type.eq('shrubs')
     grass_load.loc[shrub_proxy] += subset_df.loc[shrub_proxy, 'shrub_fuel_load']
+    # The bundled ConPyro may predate cf_thresh; it then keeps its fixed 0.5 threshold (other values are rejected
+    # before the run by _validate_cf_thresh()).
+    threshold_kwargs = (
+        {'cf_thresh': _get_cf_thresh(subset_df, input_params)} if _conpyro_supports('cf_thresh') else {}
+    )
     cp.initialize(
         cfo_model=(input_params['cfo_model'] if input_params['cfo_model'] != 'use_csv' else subset_df['cfo_model'].values.astype(int)),
         sros_model=(input_params['sros_model'] if input_params['sros_model'] != 'use_csv' else subset_df['sros_model'].to_numpy()),
@@ -657,12 +792,14 @@ def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
         bui=subset_df['bui'].values,
         fuel_type=(subset_df['fbp_fuel_type'].to_numpy(dtype=str) if use_fuel_type else None),
         pct_cnfr=subset_df['pct_cnfr'].values,
-        ht_midstry_live=subset_df['ht_midstry_live'].values,
-        ht_midstry_dead=subset_df['ht_midstry_dead'].values,
-        cbh_ovrstry=subset_df['cbh_ovrstry'].values,
-        cbh_midstry=subset_df['cbh_midstry'].values,
-        cfl_midstry=subset_df['cfl_midstry'].values,
-        dead_branch_fl=subset_df['dead_branch_fl_midstry'].values,
+        # Ladder inputs keep blank cells as NaN, row by row: ConPyro reads a zero load as an absent cohort and a
+        # blank load, or a positive load with blank geometry, as an unknown cohort.
+        ht_midstry_live=_numeric_column(subset_df, 'ht_midstry_live'),
+        ht_midstry_dead=_numeric_column(subset_df, 'ht_midstry_dead'),
+        cbh_ovrstry=_numeric_column(subset_df, 'cbh_ovrstry'),
+        cbh_midstry=_numeric_column(subset_df, 'cbh_midstry'),
+        cfl_midstry=_numeric_column(subset_df, 'cfl_midstry'),
+        dead_branch_fl=_numeric_column(subset_df, 'dead_branch_fl_midstry'),
         fmc=(input_params['fmc'] if input_params['fmc'] != 'use_csv' else subset_df['fmc'].values.astype(float)),
         time=time,
         # temp, rh, and elevation are cast to float64 explicitly: an all-whole-number column
@@ -688,11 +825,11 @@ def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
         dj=None,
         sfc=supplied_sfc,
         suppress_messages=input_params['suppress_messages'],
+        **threshold_kwargs,
     )
     cp.run_conpyro()
-    temp_df = pd.DataFrame(
-        column_stack(array(cp.return_params(out_request=conpyro_out_list), dtype=object)),
-        columns=conpyro_out_list
+    temp_df = _stack_conpyro_outputs(
+        cp.return_params(out_request=conpyro_out_list), conpyro_out_list, len(subset_df),
     )
     subset_df = subset_df.drop(columns=[col for col in subset_df.columns if col in temp_df.columns], errors='ignore')
     subset_df = subset_df.reset_index(drop=True)
@@ -700,6 +837,24 @@ def _single_run_fire_behavior(args, use_fuel_type: Optional[bool] = None):
     subset_df = fofem_moisture.derive_grass_duff_moisture(subset_df)
     del cp, temp_df
     return subset_df
+
+
+def _stack_conpyro_outputs(values: list, columns: list, n_rows: int) -> pd.DataFrame:
+    """
+    Arrange ConPyro outputs as one column per requested name.
+
+    ConPyro returns a scalar missing value for a name it does not hold, for example a crowning diagnostic
+    (crowning_fsg, crowning_sfc_raw, crowning_sfc) requested from a release without it. Such a value is repeated
+    for every row, so the requested column is still written.
+
+    :param values: Outputs of ConPyro.return_params(), one per requested name.
+    :param columns: Requested output names, in the order of values.
+    :param n_rows: Number of scenarios in the run.
+    :return: DataFrame of object columns with n_rows rows, one column per requested name.
+    """
+    stacked = [full(n_rows, asarray(value).item(), dtype=object) if asarray(value).ndim == 0 else value
+               for value in values]
+    return pd.DataFrame(column_stack(array(stacked, dtype=object)), columns=columns)
 
 
 def _model_fire_behavior(
@@ -955,6 +1110,57 @@ def _model_fofem_mortality(
     return _merge_fofem_scenarios(df, severity_df)
 
 
+def _validate_cf_thresh(df: pd.DataFrame, input_params: dict, plot_id_col: str = 'unique_id') -> None:
+    """
+    Check the crown fire occurrence probability threshold before any ConPyro run.
+
+    The setting is a finite number from 0 to 1, or "use_csv" to read a numeric cf_thresh column of the input. A
+    missing setting (dictionaries written before it existed) or None means 0.5. A blank cell in the column keeps
+    ConPyro's missing-value rule (0.5 for that scenario) and is reported; other rows keep their own values.
+
+    :param df: ConPyro input DataFrame after stand and surface-model filtering.
+    :param input_params: ConPyro input parameter dictionary (cf_thresh).
+    :param plot_id_col: Name of the plot ID column (conpyro_params['plot_id_col_name']); the warnings are tagged
+        with its values as the plot unique ID.
+    :return: None. Raises ValueError for an invalid setting or column value, or for a threshold other than 0.5
+        when the bundled ConPyro does not accept cf_thresh; logs one warning per plot with blank cells.
+    """
+    threshold = input_params.get('cf_thresh', 0.5)
+    if threshold is None:
+        threshold = 0.5
+    use_csv = isinstance(threshold, str) and threshold == 'use_csv'
+    if not use_csv and (isinstance(threshold, bool) or not isinstance(threshold, numbers.Real)
+                        or not math.isfinite(threshold) or not 0 <= threshold <= 1):
+        raise ValueError('cf_thresh must be a finite number from 0 to 1, or "use_csv" to read a cf_thresh column.')
+    if not _conpyro_supports('cf_thresh') and (use_csv or float(threshold) != 0.5):
+        raise ValueError(
+            'cf_thresh other than 0.5 needs a ConPyro release that accepts it; the bundled ConPyro uses a fixed '
+            'crown fire occurrence threshold of 0.5. Set cf_thresh to 0.5.'
+        )
+    if not use_csv or df.empty:
+        return
+
+    values = df['cf_thresh']
+    text = values.astype('string').str.strip()
+    blank = (values.isna() | text.eq('').fillna(False)).astype(bool)
+    numeric = pd.to_numeric(values.where(~blank), errors='coerce')
+    # True/False would otherwise read as 1 and 0
+    flags = values.map(lambda value: isinstance(value, (bool, bool_))).astype(bool)
+    invalid = ~blank & (numeric.isna() | ~numeric.between(0, 1) | flags)
+    ids = df[plot_id_col] if plot_id_col in df.columns else pd.Series(pd.NA, index=df.index)
+    if invalid.any():
+        raise ValueError(
+            'The cf_thresh column must hold numbers from 0 to 1, or blank cells (0.5). Invalid values for plots: '
+            f'{list(dict.fromkeys(ids[invalid]))}.'
+        )
+    for unique_id, rows in df.loc[blank].groupby(ids[blank], dropna=False):
+        logger.warning(
+            f'cf_thresh is blank for {len(rows)} scenario(s); ConPyro uses its default crown fire occurrence '
+            f'threshold of 0.5 for them.',
+            extra={'unique_id': unique_id, 'issue_code': 'conpyro_cf_thresh_missing'},
+        )
+
+
 @error_handling.run_guard
 def run_conpyro(
         out_dir: str,
@@ -1021,10 +1227,13 @@ def run_conpyro(
         # The wrapper forwards temp and rh for each run. CFIS and Cheney use their values.
         # Additional columns are required for any input_params value set to 'use_csv'.
         required_cols = ['ws', 'wd', 'ffmc', 'dmc', 'bui']
-        use_csv_params = ['wx_date', 'season', 'time', 'fmc', 'cfo_model', 'sros_model', 'cros_model']
+        use_csv_params = ['wx_date', 'time', 'fmc', 'cfo_model', 'sros_model', 'cros_model', 'cf_thresh']
         for param in use_csv_params:
             if input_params.get(param) == 'use_csv':
                 required_cols.append(param)
+        # A "use_csv" season reads conpyro_season, or the older season column when conpyro_season is absent
+        if input_params.get('season') == 'use_csv' and 'conpyro_season' not in df.columns:
+            required_cols.append('season')
         if not df.empty or input_params.get('cfo_model') == 10:
             required_cols.extend(['temp', 'rh'])
         missing_cols = helper.get_missing_df_columns(df, required_cols)
@@ -1050,8 +1259,11 @@ def run_conpyro(
             df = df.loc[~missing_model]
 
         _log_cfis_fuel_type_issues(df, input_params, conpyro_params['plot_id_col_name'])
+        _log_csv_season_issues(df, input_params, conpyro_params['plot_id_col_name'])
         _log_missing_by_surface_inputs(df, conpyro_params['plot_id_col_name'])
         _log_missing_shrub_proxy_loads(df, conpyro_params['plot_id_col_name'])
+        _validate_cf_thresh(df, input_params, conpyro_params['plot_id_col_name'])
+        _log_unknown_ladder_inputs(df, input_params, conpyro_params['plot_id_col_name'])
 
         # ### MODEL FIRE BEHAVIOR WITH CONPYRO ###
         print('\n>>>> Running ConPyro...')

@@ -42,7 +42,7 @@ def test_confirmed_absence_reaches_model_inputs_without_phantom_trees(tmp_path, 
     assert len(master) == 20
     assert master['stand_dens_tpha_live_sum'].eq(0).all()
     assert master['stand_ba_m2pha_live_sum'].eq(0).all()
-    assert master['stand_ht_m_live_mean'].isna().all()
+    assert master['stand_ht_m_live_mean_bawtd'].isna().all()
     assert pd.read_csv(output / 'master_tree_df.csv').empty
     assert pd.read_csv(output / 'fofem_gui_app_tree_mortality_df.csv').empty
     conpyro = pd.read_csv(output / 'conpyro_df.csv')

@@ -2,13 +2,15 @@
 
 [![Tests](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml/badge.svg)](https://github.com/gagreene/FuelAnalyst/actions/workflows/tests.yml)
 
-FuelAnalyst is an open-source Python package that calculates fuel loads and fire model inputs from forest fuel inventory data. From plot, tree, understory vegetation, canopy cover, and woody debris measurements, FuelAnalyst estimates stand structure, tree biomass, canopy fuel attributes, and woody debris, shrub, herb, duff, and litter loads. The results are formatted as inputs to the Conifer Pyrometrics (ConPyro), Crown Fire Initiation and Spread (CFIS), and First Order Fire Effects (FOFEM) models. FuelAnalyst can also run these models to estimate fire behaviour, fuel consumption, smoke emissions, and tree mortality under a range of weather conditions.
+FuelAnalyst is an open-source Python package that calculates fuel loads and fire model inputs from forest fuel inventory data. From plot, tree, understory vegetation, canopy cover, and woody debris measurements, FuelAnalyst estimates stand structure, tree biomass, canopy fuel attributes, and woody debris, shrub, herb, duff, and litter loads. The results are formatted as inputs to the Conifer Pyrometrics (ConPyro; Perrakis et al. 2023, 2026), Crown Fire Initiation and Spread (CFIS), and First Order Fire Effects (FOFEM) models. FuelAnalyst can also run these models to estimate fire behaviour, fuel consumption, smoke emissions, and tree mortality under a range of weather conditions.
 
-Optional tools assign Canadian Fire Behaviour Prediction (FBP) System fuel types in British Columbia and extract fire weather from Natural Resources Canada rasters. FuelAnalyst was developed for fuel and wildfire research in Canada and the northwestern United States.
+Optional tools assign Canadian Forest Fire Behaviour Prediction (FBP) System (Forestry Canada Fire Danger Group 1992; Wotton et al. 2009) fuel types in British Columbia and extract fire weather from Natural Resources Canada rasters. FuelAnalyst was developed for fuel and wildfire research in Canada and the northwestern United States.
 
 Input data are tables in a documented layout, stored as CSV, Excel, GeoPackage, SQLite, GeoJSON, Parquet, Feather, or file geodatabase. The layout follows the ArcGIS Survey123 export convention. Matching field protocols, Survey123 forms, and paper data entry forms are in [`docs/survey123/`](docs/survey123/), but tables built by other means work if they follow the same layout (see [Input data](#input-data)).
 
 > FuelAnalyst is research software under active development. Review input schemas, units, model assumptions, and output quality before using results operationally.
+
+> **Breaking change in 0.6.0: stand means.** In stand summaries, the metric `mean` is now the standard mean, weighted by tree density (trees per hectare), and the basal-area-weighted mean has the new name `mean_bawtd`. In the default `master_fuel_df.csv`, the 110 basal-area-weighted columns keep their values under new names that end in `_mean_bawtd`, and the 72 `cbh`, `dcbh`, and `fsg` columns that end in `_mean` keep their names but now hold per-stem means, so a script that reads them gets different numbers without any error. A configuration that requests `metrics: ['mean']` changes meaning in the same way; use `['mean_bawtd']` to keep basal-area weighting. The ConPyro canopy base height entries (`conpyro_cbh_ovrstry` and `conpyro_cbh_midstry`) now default to the standard mean, and the fuel strata gap entry (`conpyro_fsg`) to `mean_blend`, the average of the two means, so `cbh_ovrstry` and `fsg` in `conpyro_df.csv` change (and no longer hold the same value); set those entries' `metrics` to `['mean_bawtd']` to keep the 0.5.x values. The migration table by column name is in the [0.6.0 release notes](docs/RELEASE_NOTES.md#migration-table-for-stand-means).
 
 ## Contents
 
@@ -36,6 +38,7 @@ Input data are tables in a documented layout, stored as CSV, Excel, GeoPackage, 
     - [Tree presence](#tree-presence)
     - [Tree sampling thresholds](#tree-sampling-thresholds)
   - [Woody debris, ConPyro, and FOFEM consumption settings](#woody-debris-conpyro-and-fofem-consumption-settings)
+  - [Stand mean weighting](#stand-mean-weighting)
   - [Valid `att_source` values](#valid-att_source-values)
   - [Stand summary permutations](#stand-summary-permutations)
   - [Important behavior and limitations](#important-behavior-and-limitations)
@@ -134,7 +137,8 @@ programming interface; FBP, Canadian Forest Fire Behaviour Prediction System.
 - **Trees** compute density expansion factors, impute missing heights with the Temesgen Model 2
   height-diameter relationship, and calculate wood, bark, branch, and foliage biomass with the Canadian National
   Biomass Equations (CNBE). Dead trees lose biomass by decay class, and crown fuels, tree-level flame length and
-  fireline intensity (from bark char height), and basal-area-weighted stand summaries follow. See
+  fireline intensity (from bark char height), and weighted stand summaries (standard and basal-area-weighted
+  means) follow. See
   [Section 3.3](docs/TECHNICAL_REFERENCE.md#33-trees-and-stand-structure).
 - **Canopy cover** turns line-intercept observations along two transects into total, conifer, and broadleaf cover
   (points marked as excluded are left out of the denominator). See
@@ -182,6 +186,8 @@ FuelAnalyst/
 |   |   |-- helper.py                Shared data helpers
 |   |   |-- plants_regen.py          Plants and regeneration
 |   |   |-- plot_attributes.py       Plot attributes
+|   |   |-- season_calendar.py       ConPyro moisture-season calendar
+|   |   |-- stand_summary_metrics.py Stand-summary metric rules (mean, mean_bawtd, mean_blend, CBD)
 |   |   |-- table_reader.py          Survey123 input readers (eight formats)
 |   |   |-- tree_sampling.py         Tree sampling protocols and DBH cutoffs
 |   |   |-- trees.py                 Trees, saplings, and stand metrics
@@ -551,7 +557,7 @@ measured bark char height, independent of any weather-driven fire behaviour mode
 
 **Predicted fire behaviour and fire effects for the ten unburned plots across each plot's 85th to 95th
 percentile Fire Weather Index band.** Conifer Pyrometrics and FOFEM predictions are compared between treated (blue) and
-untreated (grey) plots. (a) Head fire intensity. (b) Total CO2 emissions, flaming plus smoldering (kg/m2), are shown as
+untreated (grey) plots. (a) Head fire intensity. (b) Total CO2 emissions, flaming plus smoldering (kg/m²), are shown as
 box plots of each plot's scenarios; boxes span the interquartile range, lines mark the median, and whiskers extend to
 1.5 times the interquartile range. (c) The share of scenarios in each fire type per plot. (d) The share of scenarios in
 each fire severity class per plot, defined by the proportion of basal area killed according to the FOFEM crown scorch
@@ -580,7 +586,8 @@ The output directory mirrors processed form folders and may contain these top-le
 
 Processed copies of each Survey123 parent table are written under their corresponding numbered output folders. Detailed repeat-table outputs may also be generated by individual components.
 
-Many stand means are basal-area weighted rather than simple arithmetic means. Every output variable, with the
+Stand means of tree attributes are weighted by tree density (`_mean`, the standard per-stem mean) or by basal area
+(`_mean_bawtd`), or average those two (`_mean_blend`, the default of the ConPyro fuel strata gap input), not simple averages of tree records; see [Stand mean weighting](#stand-mean-weighting). Every output variable, with the
 equation that produces it, is described in the [technical reference](docs/TECHNICAL_REFERENCE.md#3-fuelanalyst-variable-descriptions).
 
 Every `fuel_analyst()` run that completes writes `fuelanalyst_errors.csv`
@@ -648,12 +655,12 @@ Weather percentile-rank columns from `extract_weather_data()` end in `_prcnt` (0
 | `cm` | centimetres | Length/depth | `stand_duff_depth_cm` |
 | `m2pha` | square metres per hectare | Basal area per hectare | `stand_ba_m2pha_broadleaf_sum` |
 | `m3pha` | cubic metres per hectare | Volume per hectare (intermediate; not carried into `master_fuel_df.csv`) | `woody_volume_m3pha` |
-| `kgpm3` | kilograms per cubic metre | Bulk density | `stand_cbd_kgpm3_live` |
+| `kgpm3` | kilograms per cubic metre | Bulk density | `stand_cbd_kgpm3_live_mean_bawtd` |
 | `kgpm2` | kilograms per square metre | Fuel load | `stand_foliage_fofem_kgpm2_sum` |
 | `tpha` | trees per hectare | Tree density | `stand_dens_tpha_sum` |
 | `gpm2` | grams per square metre | FOFEM SI smoke-emission mass | `PM25F_gpm2` |
 | `mps` | metres per second | Speed | `instand_ws_mps` |
-| `kWpm` | kilowatts per metre | Fireline intensity | `stand_fire_intensity_kWpm_mean` |
+| `kWpm` | kilowatts per metre | Fireline intensity | `stand_fire_intensity_kWpm_mean_bawtd` |
 | `kWpm2` | kilowatts per square metre | Burnup ignition intensity | `burnup_ign_intensity_kWpm2` |
 | `deg` | degrees | Angle | `flame_tilt_deg` |
 | `degC` | degrees Celsius | Temperature (FOFEM soil-heating results; always Celsius, not converted by `emissions_units`) | `Lay0_degC` |
@@ -758,6 +765,8 @@ merge_weather_data(
 )
 ```
 
+With `add_season=True`, the merged table gets two season columns. `season` (`Spring`, `Summer`, `Fall`) follows `summer_start` and `fall_start` and drives the FBP fuel-type refinement. `conpyro_season` (`Sp`, `Sp-Su`, `Su`, `F`) follows ConPyro's own moisture-season calendar (inclusive cutoffs 31 May, 15 June, 31 August, and 31 December, so 1 September is `F`) and ignores `summer_start` and `fall_start`. A missing or invalid `wx_date` leaves `conpyro_season` blank and is logged. With `season: 'use_csv'`, `run_conpyro()` reads `conpyro_season`; a CSV merged by an earlier version, with only the three-season `season` label, still runs, because each row then takes the ConPyro season of its `wx_date`. Rows with no usable season are logged in `run_conpyro_errors.csv` and run with ConPyro's FFMC-only moisture fallback.
+
 Set `wx_merge_col_name=None` to create a Cartesian product in which every weather row is applied to every plot. Use this only when the weather table intentionally represents shared scenarios rather than plot-specific observations.
 
 #### Run ConPyro and FOFEM
@@ -815,6 +824,23 @@ fire effects on sloped plots; flat plots are effectively unaffected. Terrain eff
 To reproduce the former default, set `conpyro.input_params.model_terrain_effects_on_ffmc=True` in the fire-model dictionary.
 Regenerate affected cached fire-model results when adopting this change.
 
+Since 0.6.0, rate of spread smoothing is off by default (`conpyro.input_params.smooth_ros=False`; set it to `True` to
+restore the former smoothing), ladder fuel processing stays off (`process_ladder=False`), and `cf_thresh=0.5` sets the
+crown fire occurrence probability at which a scenario is classed as crown fire (a number from 0 to 1, or `"use_csv"`
+to read a `cf_thresh` column row by row). Values other than 0.5 need a bundled ConPyro that accepts `cf_thresh`. For
+custom (enabled) midstory size classes, `conpyro_df.csv` keeps unknown midstory loads missing rather than zero, and
+writes zero where the sampled trees put no stem in the class, so those plots run as without ladder fuels; see
+[Technical Reference section 4.1](docs/TECHNICAL_REFERENCE.md#41-overview) for the ladder input rules.
+
+FuelAnalyst 0.6.0 bundles ConPyro 0.4.0, which bounds forest FFMC to 80-99 and DMC to 5-250 before calculating fuel
+moisture (ConPyro 0.3.0 used 80-97 and 10-200), and its moisture calendar now places 1 September in fall. On the
+example dataset (61,139 weather scenarios across 20 plots), these engine changes altered the fire type of 41 scenarios.
+Turning smoothing off changed the head fire rate of spread of 49,679 scenarios but no fire type, since the crown fire
+probability and the threshold are unchanged. The `mean_blend` default for the ConPyro fuel strata
+gap input lowered `fsg` on 15 of the 17 plots with live trees (by 0.04 to 1.40 m, median 0.65 m) and raised it on 2,
+which changed the fire type of 1,670 scenarios (1,590 from surface to crown fire). Regenerate cached fire-model results
+when adopting this release.
+
 `run_conpyro()` now defaults to `sros_model='use_csv'` and
 `default_fire_modelling_dict['conpyro']['input_params']['grass_curing']=60` (percent, passed as `gcf`).
 An explicit scalar SROS setting changes the selected model for positive-fuel rows. Numeric `stand_type=0` remains
@@ -836,6 +862,8 @@ Default dictionaries are defined in `src/fuel_analyst/components/_default_config
 
 The [stand summary configuration reference](docs/CODEBASE.md#stand-summary-configuration)
 explains how these entries are merged and which metrics are fixed.
+
+> **Breaking change in 0.6.0: stand means.** The metric `mean` now selects the standard (per-stem) mean and `mean_bawtd` the basal-area-weighted mean. A copied 0.5.x dictionary with `metrics: ['mean']` silently changes meaning, including the six fixed-name ConPyro height, canopy base height, and fuel strata gap entries (`conpyro_ht_*`, `conpyro_cbh_*`, `conpyro_fsg`), whose values feed ConPyro under an unchanged column name. Change `['mean']` to `['mean_bawtd']` to keep basal-area weighting. See [Stand mean weighting](#stand-mean-weighting) and the [migration table](docs/RELEASE_NOTES.md#migration-table-for-stand-means).
 
 Use a deep copy before changing nested settings:
 
@@ -917,7 +945,7 @@ Every setting, option, and effect is in the [technical reference](docs/TECHNICAL
 
 | Key | Default | Controls |
 | --- | --- | --- |
-| `stand_attributes` | 11 entries with fixed ConPyro column names (canopy fuel load, bulk density, dead branch fuel load, heights, canopy base height, and fuel strata gap, by overstory and midstory) | The source attribute, summary, and metric of each ConPyro stand column. The height, canopy base height, and fuel strata gap entries accept one metric (`min`, `max`, or `mean`, default `mean`). `conpyro_fsg` reads `cbh` of live conifers unless `att_source` is `fsg` |
+| `stand_attributes` | 11 entries with fixed ConPyro column names (canopy fuel load, bulk density, dead branch fuel load, heights, canopy base height, and fuel strata gap, by overstory and midstory) | The source attribute, summary, and metric of each ConPyro stand column. The height, canopy base height, and fuel strata gap entries accept one metric (`min`, `max`, `mean` for the per-stem mean, `mean_bawtd` for the basal-area-weighted mean, or `mean_blend` for the average of those two means; default `mean` for `conpyro_cbh_ovrstry` and `conpyro_cbh_midstry`, `mean_blend` for `conpyro_fsg`, and `mean_bawtd` for the three height entries), and the two canopy bulk density entries accept `mean` or `mean_bawtd` (default `mean_bawtd`; not `mean_blend`). `conpyro_fsg` reads `cbh` of live conifers unless `att_source` is `fsg`. To keep the 0.5.x basal-area-weighted canopy base height and fuel strata gap, set the `metrics` of those three entries to `['mean_bawtd']`; a copied 0.5.x dictionary with `['mean']` now selects the per-stem mean, so use `['mean_bawtd']` there too |
 | `vegetative_fuel_loads` | `herbaceous`: grass and herb/forb, `grass`: grass, `shrub`: shrubs | Which plant fuel fields are summed into each load. An empty list sets the load to 0. The herbaceous load, plus the shrub load on shrub-substrate plots, is passed to ConPyro as its grass fuel load; the grass load is written to `conpyro_df.csv` only |
 | `sros_model` | `forest: 13`, `grass_herbs: 31`, `shrubs: 31` | Surface model by observed live-tree presence and dominant substrate; shrubs use the O1b proxy. Flammable treeless BY uses fixed model 1 outside this mapping |
 | `canopy_cover_attribute` | `"cc"` | Canopy cover estimate passed to ConPyro: `"cc"` (total), `"cc_cnfr"` (conifer), or `"cc_brdlf"` (broadleaf); it also sets the stand density class |
@@ -935,6 +963,62 @@ Every setting, option, and effect is in the [technical reference](docs/TECHNICAL
 | `soil_heating` | `use_soil_heating: False` | Whether `SoilFamily` is read from the plot table (`True`, which needs a `SoilFamily` column in the input) or set to `"NA"` |
 | `fofem_processing_units` | `"SI"` | Unit system of the consumption file: `"SI"` or `"Imperial"`. It must match `emissions_units` of `run_conpyro()` |
 
+#### Stand mean weighting
+
+Heights, crown base heights, dead crown base heights, fuel strata gaps, crown depths, flame lengths, and fireline intensities are averaged over the trees of a plot with a tree weight, not as a simple average of tree records. The `metrics` list of a stand summary entry selects the weighting:
+
+| Metric | Tree weight | Meaning | Output name ends in |
+| --- | --- | --- | --- |
+| `mean` | Trees per hectare (`tree_dens_ha`) | Standard (per-stem) mean: every stem counts once, so a record that represents several stems, such as a sapling record, counts for each of them | `_mean` |
+| `mean_bawtd` | Basal area per hectare (`tree_ba_ha`) | Basal-area-weighted mean: larger trees count in proportion to their basal area | `_mean_bawtd` |
+| `mean_blend` | Both of the above | Arithmetic average of the two means of the same trees, (`mean` + `mean_bawtd`) / 2; missing when either mean is missing | `_mean_blend` |
+| `min`, `max` | None | Smallest and largest raw tree value | `_min`, `_max` |
+
+`min` and `max` are raw tree values, not weighted: they cover every tree of the subset that has a value, except records with a stem count of zero, which are left out of the extremes. A tree whose density could not be calculated (for example a missing plot radius) is a measured tree and stays in `min` and `max`, while it carries no weight in either mean.
+
+Both weighted means are taken over the trees that have a value for the attribute, so a tree without a value (for example, a dead tree with no crown base height) does not dilute the mean, and a plot where no tree has a value gets a missing mean, not 0. Any of the three means can be requested for any of the weighted attributes (`ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, and `fire_intensity`), and one entry can request several. `mean_blend` is calculated from the same two per-plot means, so it follows the same missing-data rules (trees without a value, retained dead stems whose contribution is unknown, plots left out of the tree calculations, and empty groups) and is missing wherever either mean is missing. For a tree with a valid diameter, basal area per hectare is density times pi (DBH / 200)^2, so both weights select the same trees; only their relative influence differs (for a 20 cm tree at 25 trees/ha and a 10 cm tree at 100 trees/ha, heights of 20 m and 10 m give a standard mean of 12 m, a basal-area-weighted mean of 15 m, and a blend of 13.5 m).
+
+Canopy bulk density (`cbd`) is the summed canopy fuel load of the subset divided by the mean crown depth of its trees that have a crown depth. Its `metrics` choose the crown-depth weighting: `mean` for the per-stem mean crown depth and `mean_bawtd` for the basal-area-weighted one (`mean_blend` is not available for `cbd`). The stand value is not built from the stand height and crown base height means.
+
+The stand summary defaults keep basal-area-weighted values as the principal result; the ConPyro canopy base height inputs default to the standard mean and the fuel strata gap input to the blend:
+
+| Attribute | Default `metrics` |
+| --- | --- |
+| `ht` | `max`, `mean_bawtd` |
+| `cbh`, `dcbh`, `fsg` | `min`, `max`, `mean_bawtd`, `mean` |
+| `flame_length`, `fire_intensity` | `min`, `max`, `mean_bawtd` |
+| `cbd` | `mean_bawtd`, `mean` |
+| The three ConPyro height entries and the two ConPyro `cbd` entries | `mean_bawtd` (one metric each), so `ht_ovrstry_live`, `ht_midstry_live`, `ht_midstry_dead`, `cbd_ovrstry`, and `cbd_midstry` of `conpyro_df.csv` are unchanged |
+| `conpyro_cbh_ovrstry` and `conpyro_cbh_midstry` | `mean` (one metric each), so `cbh_ovrstry` of `conpyro_df.csv` changes from 0.5.x (`cbh_midstry` holds no trees by default); set these entries' `metrics` to `['mean_bawtd']` to keep the 0.5.x values |
+| `conpyro_fsg` | `mean_blend` (one metric), so `fsg` of `conpyro_df.csv` changes from 0.5.x and differs from `cbh_ovrstry`; set its `metrics` to `['mean_bawtd']` to keep the 0.5.x value |
+
+The stand summary requests no `mean_blend`, so its default output columns are the same with or without it; add it to an entry's `metrics` to write `_mean_blend` columns (for example `stand_cbh_m_live_conifer_mean_blend`). The ConPyro canopy base height and fuel strata gap entries (default `mean` and `mean_blend`) write fixed-name columns that do not carry the metric, so the default column names are unchanged; only their values differ.
+
+Output names add the metric: `stand_cbh_m_live_conifer_mean` (per-stem) and `stand_cbh_m_live_conifer_mean_bawtd`, or `stand_cbd_kgpm3_live_conifer_mean` and `stand_cbd_kgpm3_live_conifer_mean_bawtd`. A `_mean_bawtd` suffix filter selects all 110 basal-area-based outputs of the default run, and a `_mean` suffix filter selects the 81 per-stem fields (the 72 `cbh`, `dcbh`, and `fsg` columns and the 9 canopy bulk density ratios).
+
+To average crown depth, add an entry with `att_source` set to `crwn_dpth`:
+
+```python
+from copy import deepcopy
+
+from fuel_analyst.pipeline import default_stand_summary_dict, fuel_analyst
+
+stand_config = deepcopy(default_stand_summary_dict)
+stand_config['crown_depth'] = {
+    'att_source': 'crwn_dpth',
+    'override_field_name': False,
+    'summary': ['live', 'conifer'],
+    'summary_permutation': 'combined',
+    'metrics': ['mean', 'mean_bawtd'],
+    'units': 'm',
+    'classes': {},
+}
+# Writes stand_crown_depth_m_live_conifer_mean and stand_crown_depth_m_live_conifer_mean_bawtd
+fuel_analyst(in_dir='path/to/Survey123_Data', out_dir='path/to/results', stand_summary_params=stand_config)
+```
+
+To retain 0.5.x basal-area weighting, request `mean_bawtd` wherever the old configuration requested `mean`, and read the `_mean_bawtd` columns where the old script read `_mean` (or an unsuffixed `stand_cbd_kgpm3_*` column). The [release notes](docs/RELEASE_NOTES.md#migration-table-for-stand-means) list every renamed, reused, removed, and new column. The equations are in the [technical reference](docs/TECHNICAL_REFERENCE.md#3310-tree-weighting-and-stand-level-summaries).
+
 #### Valid `att_source` values
 
 Each stand-summary entry reads one per-tree column from the master tree table.
@@ -948,28 +1032,41 @@ names. `_calc_stand_attributes()` in
 | --- | --- | --- |
 | `dens`, `ba` | `tree_dens_ha`, `tree_ba_ha` | Per-hectare density and basal area. |
 | `cfl`, `foliage`, `branches`, `wood`, `bark` | `tree_<att>_cnbe_ha` | Crown fuel loads per hectare from the CNBE biomass equations. |
-| `ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity` | `tree_<att>_wtd` for `sum` and `mean`; `tree_<att>` for `min` and `max` | Basal-area-weighted; `mean` is the BA-weighted stand mean, taken over the trees that have a value (a plot where no tree has a value gets a missing mean, not 0). `flame_length` and `fire_intensity` are calculated only for burned plots (`treatment_type` is `burned`): unburned plots are missing, and a valid tree of a burned plot with no bark char height is recorded as 0. |
-| `cbd` | `tree_cfl_cnbe_ha` | Special case: ignores `metrics` and returns canopy fuel load divided by the BA-weighted crown depth. Its output name has no metric suffix. |
+| `ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity` | `tree_<att>` for `min`, `max`, and `mean` (times `tree_dens_ha`, formed while averaging and not stored); `tree_<att>_wtd` (`tree_<att>` times `tree_ba_ha`) for `mean_bawtd` and `sum`; both for `mean_blend` | Weighted attributes. `mean` is the standard (per-stem) mean, `mean_bawtd` the basal-area-weighted mean, and `mean_blend` the average of the two, each taken over the trees that have a value (a plot where no tree has a value gets a missing mean, not 0). `sum` is the sum of value times basal area per hectare. `flame_length` and `fire_intensity` are calculated only for burned plots (`treatment_type` is `burned`): unburned plots are missing, and a valid tree of a burned plot with no bark char height is recorded as 0. |
+| `cbd` | `tree_cfl_cnbe_ha` and `tree_crwn_dpth` | Special case: the summed canopy fuel load divided by the mean crown depth of the trees that have a crown depth. `metrics` accepts `mean` (per-stem crown depth), `mean_bawtd` (basal-area-weighted crown depth), or both, and the output name ends in the metric. |
 | `foliage_fofem`, `branches_fofem` | `tree_<att>` | Used by `default_fofem_consume_dict`; these entries omit `att_source`, so the key is used. |
 
 For `dens`, `ba`, `cfl`, `foliage`, `branches`, `wood`, `bark`, `foliage_fofem`, and
-`branches_fofem`, `metrics` is fixed to `['sum']`, and for `cbd` it is fixed to `[]`. If a
+`branches_fofem`, `metrics` is fixed to `['sum']`. If a
 dictionary requests different metrics, FuelAnalyst replaces them with the fixed value and records a
-warning in `fuelanalyst_errors.csv`. This also applies to the ConPyro and FOFEM entries, which
+warning (`fixed_metrics_overridden`) in `fuelanalyst_errors.csv`. This also applies to the ConPyro and FOFEM entries, which
 are configured through `conpyro_params` and `fofem_consume_params`: a same-named key in
-`stand_summary_params` is replaced when those entries are merged in. The BA-weighted
-attributes (`ht`, `cbh`, `dcbh`, `fsg`, `flame_length`, `fire_intensity`) accept `min`, `max`,
-and `mean`. The six ConPyro height, canopy base height, and fuel strata gap
+`stand_summary_params` is replaced when those entries are merged in. The weighted
+attributes (`ht`, `cbh`, `dcbh`, `fsg`, `crwn_dpth`, `flame_length`, `fire_intensity`) accept `min`, `max`,
+`mean` (per-stem), `mean_bawtd` (basal-area-weighted), and `mean_blend` (their average), alone or together. The six ConPyro height,
+canopy base height, and fuel strata gap
 (`conpyro_ht_*`, `conpyro_cbh_*`, `conpyro_fsg`) entries each produce a single column, so
-they accept exactly one of `min`, `max`, or `mean`; no metric, several different metrics, or
-an unknown metric is replaced with `['mean']` and a warning is recorded. A metric listed more
+they accept exactly one of `min`, `max`, `mean`, `mean_bawtd`, or `mean_blend`; no metric, several different metrics, or
+an unknown metric is replaced with `['mean_bawtd']` (also for the canopy base height entries, whose default is `['mean']`, and `conpyro_fsg`, whose default is `['mean_blend']`) and a warning (`single_metric_overridden`) is recorded.
+The two ConPyro `cbd` entries (`conpyro_cbd_ovrstry`, `conpyro_cbd_midstry`) likewise accept exactly one of
+`mean` or `mean_bawtd` (a `mean_blend` request falls back to `['mean_bawtd']` with the same warning). Ordinary `cbd` entries accept `mean`, `mean_bawtd`, or both, and not `mean_blend`; an empty, `None`, or omitted
+`metrics` (the 0.5.x convention, in which `cbd` ignored `metrics`) is read as `['mean_bawtd']` without a warning, and a
+nonempty request with no valid metric, such as `['sum']` or `['mean_blend']`, is also replaced with `['mean_bawtd']` and a
+`fixed_metrics_overridden` warning (a request that mixes valid and invalid metrics keeps the valid ones, with the same warning). A metric listed more
 than once counts once, so `['max', 'max']` is read as `['max']` without a warning. By default,
 `conpyro_fsg` is filled with the crown base height of live conifers (`att_source: 'cbh'`,
-`summary: ['live', 'conifer']`), the same value as `conpyro_cbh_ovrstry`; set `att_source` to
+`summary: ['live', 'conifer']`), the same trees as `conpyro_cbh_ovrstry`, averaged with `mean_blend` where
+`conpyro_cbh_ovrstry` takes the standard `mean`, so the two values differ; set `att_source` to
 `'fsg'` to use the tree-level fuel strata gap instead.
 
 Any other value must match an existing `tree_<value>` column in the master tree
-table. Otherwise pandas raises a `KeyError` when the trees are grouped. Which
+table. Otherwise pandas raises a `KeyError` when the trees are grouped. For such a custom source,
+`sum`, `min`, and `max` are available. The means are defined only for the weighted attributes
+(`mean` and `mean_bawtd` also for `cbd`), so a request for `mean`, `mean_bawtd`, or `mean_blend` on another source (for example `att_source`
+`'dbh'`) is skipped with one `unsupported_stand_metric` warning and the entry's other metrics are kept
+(`['max', 'mean']` gives `max` only). In 0.5.x, `mean` on such a source returned the sum, so an entry that
+relied on it loses that column. A fixed-name entry (`override_field_name` true) that needs a mean its source
+cannot supply stops the run with a `model_field_metric_unsupported` error. Which
 trees contribute to each value is set by `summary` and `summary_permutation`,
 described next.
 
