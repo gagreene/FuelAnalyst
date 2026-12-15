@@ -48,6 +48,14 @@ _CONPYRO_COLUMNS = [
     'grass_fuel_load',
     'shrub_fuel_load',
 ]
+# Exported midstory load columns and the fixed-name stand-attribute entries that supply them
+_MIDSTORY_LOAD_SOURCES = {
+    'cfl_midstry': 'conpyro_cfl_midstry',
+    'cbd_midstry': 'conpyro_cbd_midstry',
+    'dead_branch_fl_midstry': 'conpyro_dead_branch_fl_midstry',
+}
+# Midstory loads summarized from live trees only, so a plot with no live trees has none of them
+_LIVE_MIDSTORY_LOADS = ('cfl_midstry', 'cbd_midstry')
 
 
 def _calc_stand_density(df: pd.DataFrame, cc_field: str) -> pd.DataFrame:
@@ -251,6 +259,65 @@ def _calc_veg_fuel_loads(df: pd.DataFrame, veg_fuel_dict: dict) -> pd.DataFrame:
     return helper.attach_columns(df, fuel_load_columns)
 
 
+def _get_midstory_loads(df: pd.DataFrame, conpyro_params: dict) -> dict:
+    """
+    Return the exported midstory loads, keeping unknown loads of enabled size classes missing.
+
+    A deliberately disabled midstory entry (an empty last size class, such as the default dbh [0, 0]) exports zero.
+    For an enabled entry a missing stand value stays missing (unknown), except where absence is confirmed: all
+    three tree presence flags are N, for the live loads the plot has no live trees, or the sampled trees establish
+    that the size class holds no stems (the internal '_<entry>_class_empty' marker of trees.process_trees()). Plots
+    routed to surface fuels already carry zero from helper.prepare_tree_model_inputs(). With ladder processing,
+    ConPyro reads a zero load as an absent cohort (the same results as without ladder processing when both cohorts
+    are absent) and a missing load as an unknown one.
+
+    :param df: Model-eligible plot data with the fixed-name ConPyro midstory stand attributes.
+    :param conpyro_params: ConPyro parameters; their stand_attributes entries (or the defaults, for entries that
+        are absent) decide whether each midstory size class is enabled.
+    :return: Dictionary of exported column name to Series aligned with df.
+    """
+    from ._default_configs import default_conpyro_dict
+
+    entries = conpyro_params.get('stand_attributes') or {}
+    confirmed_absent = df.get('_trees_confirmed_absent', pd.Series(False, index=df.index)).fillna(False).astype(bool)
+    no_live_trees = df.get('conpyro_live_trees_present', pd.Series(pd.NA, index=df.index)).eq(False).fillna(False)
+    loads = {}
+    for column, source in _MIDSTORY_LOAD_SOURCES.items():
+        entry = entries.get(source, default_conpyro_dict['stand_attributes'][source])
+        values = df[source]
+        if _is_disabled_size_class(entry):
+            loads[column] = values.fillna(0)
+            continue
+        class_empty = df.get(f'_{source}{helper.MIDSTORY_CLASS_EMPTY_SUFFIX}', pd.Series(False, index=df.index))
+        absent = confirmed_absent | class_empty.fillna(False).astype(bool)
+        if column in _LIVE_MIDSTORY_LOADS:
+            absent |= no_live_trees.astype(bool)
+        loads[column] = values.mask(values.isna() & absent, 0.)
+    return loads
+
+
+def _is_disabled_size_class(entry: dict) -> bool:
+    """
+    Check whether a fixed-name stand-attribute entry writes an empty size class.
+
+    With override_field_name the last class range of an entry gives its column, so an entry whose last range is
+    empty (upper limit not above the lower one, as in the default dbh [0, 0]) selects no trees.
+
+    :param entry: Stand-attribute entry with an optional classes dictionary of cutoff lists.
+    :return: True when the last class range is empty; False when it selects trees or there are no classes.
+    """
+    ranges = []
+    for cutoffs in (entry or {}).get('classes', {}).values():
+        for lower, upper in zip(list(cutoffs)[:-1], list(cutoffs)[1:]):
+            if upper is None:
+                break
+            ranges.append((lower, upper))
+    if not ranges:
+        return False
+    lower, upper = ranges[-1]
+    return not upper > lower
+
+
 def _join_first_seen_unique_types(columns: pd.DataFrame) -> pd.Series:
     """
     Join each row's unique values across ordered columns, preserving first-seen order.
@@ -351,6 +418,7 @@ def gen_conpyro_df(df: pd.DataFrame, conpyro_params: dict) -> tuple[pd.DataFrame
     df = _calc_stand_density(df, cover_column)
     df = _calc_veg_fuel_loads(df, conpyro_params['vegetative_fuel_loads'])
     fbp_prep_df = _prep_fbp_df(df)
+    midstory_loads = _get_midstory_loads(df, conpyro_params)
 
     # Build DataFrame
     conpyro_df = pd.DataFrame({
@@ -370,9 +438,9 @@ def gen_conpyro_df(df: pd.DataFrame, conpyro_params: dict) -> tuple[pd.DataFrame
         'canopy_cover': df[conpyro_params['canopy_cover_attribute']].fillna(0),
         'cfl_ovrstry': df['conpyro_cfl_ovrstry'].fillna(0),
         'cbd_ovrstry': df['conpyro_cbd_ovrstry'].fillna(0),
-        'cfl_midstry': df['conpyro_cfl_midstry'].fillna(0),
-        'cbd_midstry': df['conpyro_cbd_midstry'].fillna(0),
-        'dead_branch_fl_midstry': df['conpyro_dead_branch_fl_midstry'].fillna(0),
+        'cfl_midstry': midstory_loads['cfl_midstry'],
+        'cbd_midstry': midstory_loads['cbd_midstry'],
+        'dead_branch_fl_midstry': midstory_loads['dead_branch_fl_midstry'],
         'ht_ovrstry_live': df['conpyro_ht_ovrstry_live'],
         'ht_midstry_live': df['conpyro_ht_midstry_live'],
         'ht_midstry_dead': df['conpyro_ht_midstry_dead'],

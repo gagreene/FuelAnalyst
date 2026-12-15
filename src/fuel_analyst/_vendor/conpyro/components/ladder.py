@@ -1,4 +1,3 @@
-# -*- coding: utf-8 -*-
 """
 Created on Thu Oct 16, 11:45:00 2025
 
@@ -6,27 +5,50 @@ Created on Thu Oct 16, 11:45:00 2025
 """
 __author__ = ['Gregory A. Greene']
 
-import inspect
+import warnings
+from dataclasses import dataclass
+from datetime import datetime as dt
+
 import numpy as np
 from numpy import ma as mask
-from datetime import datetime as dt
-from typing import Union, Optional
-from operator import itemgetter
-from .validation_utils import validate_numeric
 
 from .equations.ladder_eqs import (
-    calc_dead_ladder_contributions,
+    _round_r_2,
     calc_fmc,
-    calc_live_ladder_contributions,
-    calc_min_ladder_fsg,
-    calc_total_sfc,
+    calc_live_sapling_contributions,
+    calc_small_snag_contributions,
 )
 
+_LADDER_MEASUREMENTS = (
+    'sfc', 'fsg', 'ht_midstry_live', 'ht_midstry_dead', 'cbh_ovrstry',
+    'cbh_midstry', 'cfl_midstry', 'dead_branch_fl', 'fmc', 'lat', 'long',
+    'elevation', 'd0', 'dj',
+)
+_LEGACY_LADDER_DEFAULTS = {'multiply_cfl': False, 'm': 4.2}
 
-class LadderFuels(object):
+
+@dataclass(frozen=True)
+class _LadderInputs:
+    sfc: mask.MaskedArray
+    fsg: mask.MaskedArray
+    hs: mask.MaskedArray
+    zs: mask.MaskedArray
+    zp: mask.MaskedArray
+    lnfl: mask.MaskedArray
+    cons: mask.MaskedArray
+    cl: mask.MaskedArray
+    fmc: mask.MaskedArray
+    eligible: np.ndarray
+    live_absent: np.ndarray
+    dead_absent: np.ndarray
+    live_active: np.ndarray
+    dead_active: np.ndarray
+
+
+class LadderFuels:
     def __init__(self):
         # Ladder Fuel input variables
-        self.multiply_cfl = False  # Option to double midstory canopy fuel load (CFL) value
+        self.multiply_cfl = _LEGACY_LADDER_DEFAULTS['multiply_cfl']
         self.sfc = None
         self.ht_midstry_live = None
         self.ht_midstry_dead = None
@@ -58,6 +80,9 @@ class LadderFuels(object):
         self.sfc_live_ladder = None
         self.sfc_dead_ladder = None
         self.sfc = None
+        self.crowning_fsg = None
+        self.crowning_sfc_raw = None
+        self.crowning_sfc = None
 
         # ### Ladder Fuel Multiplier
         # This multiplier is used to adjust the live ladder SFC value to equilibriate the vertical heat flux
@@ -66,157 +91,124 @@ class LadderFuels(object):
         # Refer to Perrakis et al. (202X) for details
         # self.m = 2.59
         # self.m = 3.5
-        self.m = 4.2
+        self.m = _LEGACY_LADDER_DEFAULTS['m']
 
-    def _check_array_ladder(self) -> None:
-        """
-        Function to check if any of the input parameters are numpy arrays.
+    def _ladder_arrays(self, eligible=None):
+        """Validate measurement types and set their stage grid without input masks."""
+        values = {}
+        shapes = set()
+        for name in _LADDER_MEASUREMENTS:
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, (int, float, np.number, np.ndarray)):
+                raise TypeError(f'{name} must be a real numeric scalar or numpy ndarray')
+            values[name] = array = mask.asarray(np.nan if value is None else value)
+            if array.dtype.kind not in 'iuf':
+                raise TypeError(f'{name} must be a real numeric scalar or numpy ndarray')
+            if array.ndim:
+                shapes.add(array.shape)
+        if eligible is not None:
+            shapes.add(eligible.shape)
+        shape = np.broadcast_shapes(*shapes)
+        if eligible is not None and shape != eligible.shape:
+            raise ValueError('Ladder measurements cannot expand the stage grid.')
+        self.ladder_return_array = bool(shapes)
+        return values, shape or (1,)
 
-        :return: None
-        """
-        # ### CHECK FOR NUMPY ARRAYS IN INPUT PARAMETERS
-        params = inspect.signature(self.initialize_ladder_fuels).parameters
-        param_names = list(params.keys())
-        param_list = [getattr(self, param) for param in param_names if param != 'self']
+    def _prepare_ladder_inputs(self, eligible=None) -> _LadderInputs:
+        """Prepare independent operands and preserve the original caller inputs."""
+        values, shape = self._ladder_arrays(eligible)
 
-        if any(isinstance(data, np.ndarray) for data in param_list):
-            # Set return_array flag to True
-            self.ladder_return_array = True
+        def measurement(name):
+            value = values[name]
+            data = np.broadcast_to(np.asarray(value.data, dtype=np.float64), shape)
+            missing = np.broadcast_to(mask.getmaskarray(value), shape) | ~np.isfinite(data)
+            return mask.array(data, mask=missing, copy=False)
 
-            # Get indices of input parameters that are arrays
-            array_indices = [i for i in range(len(param_list)) if isinstance(param_list[i], np.ndarray)]
+        sfc = measurement('sfc')
+        nonburning = (~sfc.mask) & (sfc.data <= 0)
+        eligible = ~nonburning if eligible is None else eligible & ~nonburning
 
-            # If more than one array, verify they are all the same shape
-            if len(array_indices) > 1:
-                # Verify all arrays have the same shape
-                arrays = itemgetter(*array_indices)(param_list)
-                # Ensure the result is a list
-                if isinstance(arrays, np.ndarray):  # Single array case
-                    arrays = [arrays]
-                shapes = {arr.shape for arr in arrays}
-                if len(shapes) > 1:
-                    raise ValueError(
-                        'All arrays must have the same dimensions.'
-                        f'The following range of dimensions exists: {shapes}'
-                    )
-
-                # Get first input array
-                first_array = param_list[array_indices[0]]
-
-                # Create float reference array
-                self.ref_array = mask.array(
-                    np.full(first_array.shape, 0, dtype=np.float64),
-                    mask=~np.isfinite(first_array)
-                )
-        else:
-            # Set return_array flag to False
-            self.ladder_return_array = False
-            # Create float reference array
-            self.ref_array = mask.array([0], mask=np.isnan([self.sfc])).astype(np.float64)
-        return
-
-    def _verify_inputs_ladder(self) -> None:
-            """
-            Function to verify LadderFuels input parameters.
-
-            :return: None
-            """
-            # Verify sfc
-            self.sfc = validate_numeric(self.sfc, 'sfc', clip_min=0)
-
-            # Verify ht_midstry_live
-            self.ht_midstry_live = validate_numeric(self.ht_midstry_live, 'ht_midstry_live', clip_min=0)
-
-            # Verify ht_midstry_dead
-            self.ht_midstry_dead = validate_numeric(self.ht_midstry_dead, 'ht_midstry_dead', clip_min=0)
-
-            # Verify cbh_ovrstry
-            self.cbh_ovrstry = validate_numeric(self.cbh_ovrstry, 'cbh_ovrstry', clip_min=0.5)
-
-            # Verify cbh_midstry
-            self.cbh_midstry = validate_numeric(self.cbh_midstry, 'cbh_midstry', clip_min=0)
-
-            # Verify cfl_midstry
-            self.cfl_midstry = validate_numeric(self.cfl_midstry, 'cfl_midstry', clip_min=0)
-
-            # Verify dead_branch_fl
-            self.dead_branch_fl = validate_numeric(self.dead_branch_fl, 'dead_branch_fl', clip_min=0)
-
-            # Verify fmc
-            if self.fmc is not None:
-                self.fmc = validate_numeric(self.fmc, 'fmc', clip_min=0, clip_max=100,
-                                            ref_array=self.ref_array)
+        def cohort(name):
+            load = measurement(name)
+            if getattr(self, name) is None:
+                absent = np.ones(shape, dtype=bool)
             else:
-                # ...existing code (fmc is None path)...
-                #   (a) wx_date + lat + long + elevation must be provided, OR
-                #   (b) d0 + dj + lat + long + elevation must be provided
-                has_wx_path = (self.wx_date is not None and self.lat is not None
-                               and self.long is not None and self.elevation is not None)
-                has_d0dj_path = (self.d0 is not None and self.dj is not None
-                                 and self.lat is not None and self.long is not None
-                                 and self.elevation is not None)
-                if not has_wx_path and not has_d0dj_path:
-                    raise ValueError(
-                        'Either fmc, or all of (wx_date, lat, long, elevation), '
-                        'or all of (d0, dj, lat, long, elevation) '
-                        'must be provided for foliar moisture content calculations.'
-                    )
+                absent = ~load.mask & (load.data == 0)
+            active = eligible & ~load.mask & (load.data > 0)
+            return mask.array(load.data, mask=~active, copy=False), absent, active
 
-                # Verify wx_date
-                if self.wx_date is not None:
-                    if not isinstance(self.wx_date, int):
-                        raise TypeError('wx_date must be int data type')
-                    try:
-                        date_string = str(self.wx_date)
-                        dt.fromisoformat(f'{date_string[:4]}-{date_string[4:6]}-{date_string[6:]}')
-                    except ValueError:
-                        raise ValueError('wx_date must be formatted as: YYYYMMDD')
+        lnfl, live_absent, live_active = cohort('cfl_midstry')
+        cons, dead_absent, dead_active = cohort('dead_branch_fl')
+        self.latn = self.nd = None
+        if self.fmc is not None:
+            fmc = mask.clip(measurement('fmc'), 80.0, 120.0)
+            fmc.mask |= ~live_active
+        else:
+            fmc = self._derive_ladder_fmc(measurement, live_active)
 
-                # Verify lat
-                if self.lat is not None:
-                    self.lat = validate_numeric(self.lat, 'lat', use_isfinite=False)
+        return _LadderInputs(
+            sfc=sfc, fsg=measurement('fsg'), hs=measurement('ht_midstry_live'),
+            zs=measurement('cbh_midstry'), zp=measurement('cbh_ovrstry'),
+            lnfl=lnfl, cons=cons, cl=measurement('ht_midstry_dead') / 2.0, fmc=fmc,
+            eligible=eligible, live_absent=live_absent, dead_absent=dead_absent,
+            live_active=live_active, dead_active=dead_active,
+        )
 
-                # Verify long
-                if self.long is not None:
-                    self.long = validate_numeric(self.long, 'long', use_isfinite=False)
-                    # Get absolute longitude values
-                    self.long = np.absolute(self.long)
+    def _derive_ladder_fmc(self, measurement, live_active) -> mask.MaskedArray:
+        fmc = mask.array(np.zeros(live_active.shape), mask=True)
+        if not np.any(live_active):
+            return fmc
+        if self.wx_date is None and (self.d0 is None or self.dj is None):
+            return fmc
 
-                # Verify elevation
-                if self.elevation is not None:
-                    self.elevation = validate_numeric(self.elevation, 'elevation', use_isfinite=False)
+        wx_date = self.wx_date
+        if wx_date is not None:
+            if not isinstance(wx_date, (int, np.integer, str)):
+                raise TypeError('wx_date must be an int or string in YYYYMMDD format')
+            date_string = str(wx_date)
+            dt.fromisoformat(f'{date_string[:4]}-{date_string[4:6]}-{date_string[6:]}')
+            wx_date = int(date_string)
 
-                # Verify d0
-                if self.d0 is not None:
-                    if not isinstance(self.d0, int):
-                        raise TypeError('d0 must be int data type')
-                    else:
-                        self.d0 = mask.array([self.d0], mask=np.isnan([self.d0]))
+        lat, long, elevation = (measurement(name) for name in ('lat', 'long', 'elevation'))
+        d0 = None if self.d0 is None else measurement('d0')
+        dj = None if self.dj is None else measurement('dj')
+        valid = live_active & ~lat.mask & ~long.mask & ~elevation.mask
+        for day in (d0, dj):
+            if day is not None:
+                valid &= ~day.mask
+        if not np.any(valid):
+            return fmc
 
-                # Verify dj
-                if self.dj is not None:
-                    if not isinstance(self.dj, int):
-                        raise TypeError('dj must be int data type')
-                    else:
-                        self.dj = mask.array([self.dj], mask=np.isnan([self.dj]))
-            return
+        derived, latn, _, _, nd = calc_fmc(
+            lat.data[valid], long.data[valid], elevation.data[valid], wx_date=wx_date,
+            d0=None if d0 is None else d0.data[valid],
+            dj=None if dj is None else dj.data[valid],
+        )
+        fmc[valid] = mask.clip(derived, 80.0, 120.0)
+        self.latn = mask.array(np.zeros(live_active.shape), mask=True)
+        self.nd = mask.array(np.zeros(live_active.shape), mask=True)
+        self.latn[valid] = latn
+        self.nd[valid] = nd
+        return fmc
 
     def initialize_ladder_fuels(
             self,
-            sfc: Union[int, float, np.ndarray],
-            ht_midstry_live: Union[int, float, np.ndarray],
-            ht_midstry_dead: Union[int, float, np.ndarray],
-            cbh_ovrstry: Union[int, float, np.ndarray],
-            cbh_midstry: Union[int, float, np.ndarray],
-            cfl_midstry: Union[int, float, np.ndarray],
-            dead_branch_fl: Union[int, float, np.ndarray],
-            fmc: Union[int, float, np.ndarray, None] = None,
-            wx_date: Optional[int] = None,
-            lat: Optional[Union[float, int, np.ndarray]] = None,
-            long: Optional[Union[float, int, np.ndarray]] = None,
-            elevation: Optional[Union[float, int, np.ndarray]] = None,
-            d0: Optional[int] = None,
-            dj: Optional[int] = None,
+            sfc: float | np.ndarray,
+            ht_midstry_live: float | np.ndarray | None = None,
+            ht_midstry_dead: float | np.ndarray | None = None,
+            cbh_ovrstry: float | np.ndarray | None = None,
+            cbh_midstry: float | np.ndarray | None = None,
+            cfl_midstry: float | np.ndarray | None = None,
+            dead_branch_fl: float | np.ndarray | None = None,
+            fmc: float | np.ndarray | None = None,
+            wx_date: int | str | None = None,
+            lat: float | np.ndarray | None = None,
+            long: float | np.ndarray | None = None,
+            elevation: float | np.ndarray | None = None,
+            d0: float | np.ndarray | None = None,
+            dj: float | np.ndarray | None = None,
+            *,
+            fsg: float | np.ndarray | None = None,
     ) -> None:
         """
         Function to initialize LadderFuels class inputs.
@@ -226,18 +218,21 @@ class LadderFuels(object):
         :param ht_midstry_dead: Mean height of the dead midstory cohort (saplings) (m)
         :param cbh_ovrstry: Live overstory canopy base height (aka LCBH) (m)
         :param cbh_midstry: Mean live canopy base height of midstory trees (saplings) (m)
-        :param cfl_midstry: Midstory canopy fuel load (kg/m2)
+        :param cfl_midstry: Midstory canopy fuel load (kg/m2). None disables live saplings.
         :param dead_branch_fl: Estimated biomass of branches (roundwood) <= 1 cm diameter (kg/m2).
             Assumes:  (1) continuity with surface fuels,
                       (2) branches are completely consumed  (<= 1 cm roundwood)
+            None disables snags.
         :param fmc: Foliar moisture content of live midstory trees (saplings) (%)
-            If None, all of [wx_date, lat, long, elevation], or [d0, dj] must be provided.
+            Finite values are clipped to [80, 120] for the calculation. None requests derivation
+            from latitude, longitude, elevation, and the weather date or explicit Julian dates.
         :param wx_date: Date of weather observation (used for fmc calculation) (YYYYMMDD)
         :param lat: Latitude (decimal degrees)
         :param long: Longitude (decimal degrees)
         :param elevation: Elevation (meters)
         :param d0: Date of minimum foliar moisture content
         :param dj: Julian date
+        :param fsg: Base stand fuel strata gap (m)
         :return: None
         """
         # Initialize inputs
@@ -255,10 +250,10 @@ class LadderFuels(object):
         self.elevation = elevation
         self.d0 = d0
         self.dj = dj
+        self.fsg = fsg
 
-        self._check_array_ladder()
-        self._verify_inputs_ladder()
-        return
+        self.latn = self.nd = None
+        self._ladder_arrays()
 
     def get_ladder_params(self, keys: list) -> dict:
         """
@@ -284,63 +279,75 @@ class LadderFuels(object):
         # Iterate through the set dictionary and assign values
         for key, value in set_dict.items():
             if hasattr(self, key):  # Check if the class has the attribute
-                if isinstance(value, np.ndarray):
+                if value is None or key == 'wx_date':
+                    # None disables a cohort or requests FMC derivation. The
+                    # derivation accepts a single calendar date for the grid.
+                    setattr(self, key, value)
+                elif isinstance(value, np.ndarray):
                     setattr(self, key, mask.array(value, mask=np.isnan(value)))
                 else:
                     setattr(self, key, mask.array([value], mask=np.isnan([value])))
-        return
 
-    def run_ladder_fuels(self):
-        # Process ladder fuels only if none of the ladder fuel parameters are None
-        ladder_fuel_params = [
-            self.ht_midstry_live, self.ht_midstry_dead,
-            self.cbh_ovrstry, self.cbh_midstry, self.cfl_midstry,
-            self.dead_branch_fl
+    def run_ladder_fuels(self, *, eligible: np.ndarray | None = None) -> None:
+        """Set crowning diagnostics conditional on the active ladder cohorts.
+
+        The optional eligibility mask limits the stage to selected cells.
+        Base gap, physical consumption, and measured cohort loads remain inputs.
+        Non-default legacy multiplier settings warn and have no effect.
+        """
+        overrides = [
+            name for name, default in _LEGACY_LADDER_DEFAULTS.items()
+            if np.any(mask.filled(mask.asarray(getattr(self, name)) != default, False))
         ]
-        if all(param is not None for param in ladder_fuel_params):
-            if not self.ladder_inputs_verified:
-                self._check_array_ladder()
-                self._verify_inputs_ladder()
-
-            if self.fmc is None:
-                self.fmc, self.latn, self.d0, self.dj, self.nd = calc_fmc(
-                    lat=self.lat,
-                    long=self.long,
-                    elevation=self.elevation,
-                    wx_date=self.wx_date,
-                    d0=self.d0,
-                    dj=self.dj,
-                )
-
-            self.fsg_dead_ladder, self.sfc_dead_ladder = calc_dead_ladder_contributions(
-                ht_midstry_dead=self.ht_midstry_dead,
-                cbh_ovrstry=self.cbh_ovrstry,
-                dead_branch_fl=self.dead_branch_fl,
-                m=self.m,
+        if overrides:
+            warnings.warn(
+                f'The current ladder calculation ignores deprecated overrides for {", ".join(overrides)}.',
+                FutureWarning,
+                stacklevel=2,
             )
+        inputs = self._prepare_ladder_inputs(eligible)
+        _, live_fsg, _, _, live_sfc = calc_live_sapling_contributions(
+            inputs.hs, inputs.zs, inputs.zp, inputs.lnfl, inputs.fmc, inputs.sfc,
+        )
+        dead_fsg, dead_sfc = calc_small_snag_contributions(inputs.cons, inputs.cl, inputs.fsg)
 
-            self.cfl_midstry, self.fsg_live_ladder, self.sfc_live_ladder = calc_live_ladder_contributions(
-                multiply_cfl=self.multiply_cfl,
-                cfl_midstry=self.cfl_midstry,
-                cbh_ovrstry=self.cbh_ovrstry,
-                cbh_midstry=self.cbh_midstry,
-                ht_midstry_live=self.ht_midstry_live,
-                fmc=self.fmc,
-                m=self.m,
-                fsg=self.fsg,
-                sfc=self.sfc,
-            )
+        crowning_fsg = mask.array(np.full(inputs.sfc.shape, np.nan), mask=True)
+        base_gap = inputs.eligible & inputs.live_absent
+        crowning_fsg[base_gap] = inputs.fsg[base_gap]
+        crowning_fsg[inputs.live_active] = live_fsg[inputs.live_active]
 
-            self.fsg = calc_min_ladder_fsg(
-                fsg=self.fsg,
-                fsg_live_ladder=self.fsg_live_ladder,
-                fsg_dead_ladder=self.fsg_dead_ladder,
-            )
+        raw_sfc = mask.array(np.full(inputs.sfc.shape, np.nan), mask=True)
+        no_ladders = base_gap & inputs.dead_absent
+        snags_only = base_gap & ~dead_sfc.mask & ~inputs.sfc.mask
+        saplings_only = ~live_sfc.mask & inputs.dead_absent
+        raw_sfc[no_ladders] = inputs.sfc[no_ladders]
+        raw_sfc[snags_only] = inputs.sfc.data[snags_only] + dead_sfc.data[snags_only]
+        raw_sfc[saplings_only] = live_sfc.data[saplings_only]
 
-            self.sfc = calc_total_sfc(
-                sfc=self.sfc,
-                sfc_dead_ladder=self.sfc_dead_ladder,
-                sfc_live_ladder=self.sfc_live_ladder,
-            )
-        return
+        # Express the mixed snag contribution in the sapling gap frame.
+        # The standalone snag diagnostic above always uses the base stand gap.
+        both = (
+            ~live_sfc.mask & inputs.dead_active & ~inputs.cl.mask
+            & (inputs.cl.data >= 0.5) & (inputs.cl.data <= 15.0)
+            & (inputs.cons.data >= 0.1) & (inputs.cons.data <= 10.0)
+        )
+        zp = inputs.zp.data[both]
+        snag_distance = zp - np.minimum(inputs.cl.data[both], zp - 0.5)
+        mixed_snag_sfc = _round_r_2(
+            np.float_power(live_fsg.data[both] / snag_distance, 1.5)
+            * inputs.cons.data[both] * 3.1
+        )
+        raw_sfc[both] = live_sfc.data[both] + mixed_snag_sfc
+
+        crowning_sfc = raw_sfc.copy()
+        with_ladders = snags_only | saplings_only | both
+        crowning_sfc[with_ladders] = np.clip(raw_sfc.data[with_ladders], 0.1, 6.0)
+
+        self.fsg_live_ladder = live_fsg
+        self.sfc_live_ladder = live_sfc
+        self.fsg_dead_ladder = dead_fsg
+        self.sfc_dead_ladder = dead_sfc
+        self.crowning_fsg = crowning_fsg
+        self.crowning_sfc_raw = raw_sfc
+        self.crowning_sfc = crowning_sfc
 

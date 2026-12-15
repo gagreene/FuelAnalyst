@@ -29,7 +29,10 @@ MEAN_WEIGHT_FIELDS = {
     'mean': 'tree_dens_ha',
     'mean_bawtd': 'tree_ba_ha',
 }
-MEAN_METRICS = tuple(MEAN_WEIGHT_FIELDS)
+# 'mean_blend' is the arithmetic average of the two means of the same group, (mean + mean_bawtd) / 2,
+# missing when either mean is missing. It is calculated for WEIGHTED_ATTRIBUTES only, not for CBD.
+BLEND_METRIC = 'mean_blend'
+MEAN_METRICS = (*MEAN_WEIGHT_FIELDS, BLEND_METRIC)
 
 # Metrics fixed by the default dictionaries, keyed by an entry's resolved att_source.
 # The BA-weighted attributes (WEIGHTED_ATTRIBUTES) are not listed because their comments
@@ -47,8 +50,8 @@ FIXED_STAND_SUMMARY_METRICS = {
 }
 
 # CBD (summed canopy fuel load divided by the mean crown depth) accepts the two crown-depth
-# weightings. Legacy empty requests normalize silently to the BA-weighted value.
-CBD_METRICS = MEAN_METRICS
+# weightings (not mean_blend). Legacy empty requests normalize silently to the BA-weighted value.
+CBD_METRICS = tuple(MEAN_WEIGHT_FIELDS)
 CBD_DEFAULT_METRICS = ['mean_bawtd']
 
 # ConPyro stand attributes must each produce one column, so these fixed-name entries hold exactly
@@ -65,7 +68,7 @@ SINGLE_METRIC_CONPYRO_CBD_ENTRIES = (
     'conpyro_cbd_ovrstry',
     'conpyro_cbd_midstry',
 )
-SINGLE_METRIC_OPTIONS = ('min', 'max', 'mean', 'mean_bawtd')
+SINGLE_METRIC_OPTIONS = ('min', 'max', 'mean', 'mean_bawtd', 'mean_blend')
 SINGLE_METRIC_DEFAULT = ['mean_bawtd']
 
 # Metrics a raw source outside WEIGHTED_ATTRIBUTES can supply to a fixed-name model entry.
@@ -92,7 +95,8 @@ def _source_metrics(att: str) -> tuple:
     Return the metrics a resolved att_source can supply to a single-metric model entry.
 
     :param att: Resolved att_source of the entry.
-    :return: Allowed metric names, in SINGLE_METRIC_OPTIONS order.
+    :return: Allowed metric names, in SINGLE_METRIC_OPTIONS order (only mean and mean_bawtd
+        for cbd).
     """
     if att == 'cbd':
         return CBD_METRICS
@@ -153,9 +157,10 @@ def normalize_stand_summary_entry(name: str, params: dict) -> dict:
 
     Entries are matched by their resolved att_source (the entry key when att_source is omitted).
     The rules apply in order: fixed additive sources (sum only); CBD (mean, mean_bawtd, or both,
-    one only for the fixed-name ConPyro entries); then the single-metric rule of the fixed-name
-    ConPyro entries, intersected with the metrics the source can supply. Other entries are
-    returned unchanged.
+    one only for the fixed-name ConPyro entries; mean_blend is not accepted); then the
+    single-metric rule of the fixed-name ConPyro entries (one of min, max, mean, mean_bawtd, or
+    mean_blend), intersected with the metrics the source can supply. Other entries are returned
+    unchanged.
 
     :param name: Stand-summary entry name.
     :param params: Stand-summary entry; never modified.
@@ -166,8 +171,8 @@ def normalize_stand_summary_entry(name: str, params: dict) -> dict:
         (omitted, None, or []) become ['mean_bawtd'] silently. Raises StandSummaryMetricError,
         after logging an error with issue code 'model_field_metric_unsupported', when a
         fixed-name ConPyro entry's source cannot supply any allowed metric, or when another
-        fixed-name entry (override_field_name True) requests a mean from a source outside
-        WEIGHTED_ATTRIBUTES and cbd.
+        fixed-name entry (override_field_name True) requests a mean (mean, mean_bawtd, or
+        mean_blend) from a source outside WEIGHTED_ATTRIBUTES and cbd.
     """
     requested = normalize_metrics(params.get('metrics'))
     att = params.get('att_source', name)
@@ -203,7 +208,8 @@ def normalize_stand_summary_entry(name: str, params: dict) -> dict:
             # skip it with a warning in the Trees component instead)
             message = (
                 f"Stand attribute '{name}' (att_source '{att}') requires the metrics "
-                f"{unsupported}, which are calculated only for {list(WEIGHTED_ATTRIBUTES)} and cbd."
+                f"{unsupported}, which are calculated only for {list(WEIGHTED_ATTRIBUTES)} "
+                f"(mean and mean_bawtd also for cbd)."
             )
             error_handling.get_logger('trees').error(
                 message, extra={'issue_code': 'model_field_metric_unsupported'}

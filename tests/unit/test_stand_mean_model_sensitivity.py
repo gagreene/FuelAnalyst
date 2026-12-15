@@ -1,8 +1,9 @@
 """The standard (per-stem) and BA-weighted stand means must reach the real vendored ConPyro through the model inputs.
 
-Each test runs fuel_analyst() twice on the same Survey123 data with ConPyro stand-attribute entries that differ only in
-their metric ('mean' or 'mean_bawtd'), checks that the two conpyro_df.csv exports differ only in the targeted column,
-refreshes the same weather scenarios from each export, and runs run_conpyro() on both. The vendored ConPyro revision,
+Each test runs fuel_analyst() on the same Survey123 data with ConPyro stand-attribute entries that differ only in
+their metric ('mean', 'mean_bawtd', or 'mean_blend', the FSG default; the CBH entries default to 'mean'), checks
+that the conpyro_df.csv exports differ only in the targeted column, refreshes the same weather scenarios from each export, and
+runs run_conpyro() on each. The vendored ConPyro revision,
 the crown spread model (1), the crown fire initiation model (5), and smooth_ros are the same for both runs of a pair.
 
 Expected stand values are derived here from the tree-level output (3_Trees/tree_plot_2.csv: each tree's value,
@@ -16,6 +17,7 @@ and caching it keeps this module fast. run_conpyro is imported lazily (see real_
 """
 import copy
 import hashlib
+import inspect
 import shutil
 from pathlib import Path
 
@@ -24,8 +26,12 @@ import pandas as pd
 import pytest
 
 from fuel_analyst import pipeline
+from fuel_analyst._vendor.conpyro import conpyro as vendored_conpyro
 from fuel_analyst.components import woody_debris
 from real_conpyro_fixtures import ROW, make_params, run_conpyro_module  # noqa: F401  (the fixture is used by name)
+
+# ConPyro releases that accept cf_thresh keep the returned fsg physical and return the ladder gap as crowning_fsg
+_HAS_CROWNING_API = 'cf_thresh' in inspect.signature(vendored_conpyro.ConPyro.initialize).parameters
 
 _EXAMPLES = Path(__file__).resolve().parents[2] / 'examples' / 'data' / 'Survey123_Data'
 # Weather of one real scenario (plot P15, 2024-06-09) applied to every plot, at four wind speeds (km/h)
@@ -37,7 +43,7 @@ _SMOOTH_ROS = False
 _CROS_MODEL = 1
 _CFO_MODEL = 5
 # Fire behaviour outputs requested in addition to the default ones
-_EXTRA_OUTPUTS = ['cros_a', 'fsg_live_ladder', 'fsg_dead_ladder']
+_EXTRA_OUTPUTS = ['cros_a', 'fsg_live_ladder', 'fsg_dead_ladder', 'crowning_fsg']
 # Exported canopy fields that model routing sets to zero for treeless, forest-floor, and nonfuel plots
 _CANOPY_COLUMNS = ['canopy_cover', 'cfl_ovrstry', 'cbd_ovrstry', 'cfl_midstry', 'cbd_midstry', 'ht_ovrstry_live',
                    'cbh_ovrstry', 'fsg']
@@ -55,9 +61,13 @@ _FUEL_BED_HT = 0.4
 # Ladder dataset: one plot gains live conifer saplings (records below 7.5 cm DBH are the midstory)
 _LADDER_PARENT = 'Demo_P09_treated_20210531'
 _LADDER_PLOT = 'P09'
-_SAPLING = {'species': 'FDI', 'count': 5, 'dbh': 3.0, 'ht': 3.0, 'cbh': 1.0}
+# 25 saplings give a midstory load inside ConPyro's live sapling domain (0.1 to 2 kg/m2)
+_SAPLING = {'species': 'FDI', 'count': 25, 'dbh': 3.0, 'ht': 3.0, 'cbh': 1.0}
 _SAPLING_DBH_LIMIT = 7.5
 _LADDER = {
+    # The input FSG is pinned to the BA-weighted CBH of all live conifers (saplings included), which stays above the
+    # sapling ladder gap; the default FSG blend gives the 25 saplings enough weight to put it below that gap
+    'conpyro_fsg': {'metrics': ['mean_bawtd']},
     'conpyro_cbh_ovrstry': {'classes': {'dbh': [_SAPLING_DBH_LIMIT, float('inf')]}},
     'conpyro_cbh_midstry': {'classes': {'dbh': [0, _SAPLING_DBH_LIMIT]}},
     'conpyro_ht_midstry_live': {'classes': {'dbh': [0, _SAPLING_DBH_LIMIT]}},
@@ -71,7 +81,7 @@ def _metric(entry_changes: dict, name: str, metric: str) -> dict:
 
     :param entry_changes: Changes to default ConPyro stand-attribute entries, keyed by entry name.
     :param name: Entry whose metric is set.
-    :param metric: 'mean' or 'mean_bawtd'.
+    :param metric: 'mean', 'mean_bawtd', or 'mean_blend'.
     :return: New dictionary of entry changes; the input is not modified.
     """
     changes = copy.deepcopy(entry_changes)
@@ -80,7 +90,10 @@ def _metric(entry_changes: dict, name: str, metric: str) -> dict:
 
 
 _CONFIGS = {
+    # Default metrics: the FSG entry blends the two means, the CBH entries take the standard mean, and the height
+    # and CBD entries are BA-weighted
     'base': ('example', _BASE),
+    'fsg_bawtd': ('example', _metric(_BASE, 'conpyro_fsg', 'mean_bawtd')),
     'fsg_mean': ('example', _metric(_BASE, 'conpyro_fsg', 'mean')),
     'cbd_ovrstry_mean': ('example', _metric(_BASE, 'conpyro_cbd_ovrstry', 'mean')),
     'cbd_midstry_mean': ('example', _metric(_BASE, 'conpyro_cbd_midstry', 'mean')),
@@ -88,7 +101,9 @@ _CONFIGS = {
     'tree_fsg_bawtd': ('tree_fsg', {'conpyro_fsg': {'att_source': 'fsg', 'metrics': ['mean_bawtd']}}),
     'tree_fsg_mean': ('tree_fsg', {'conpyro_fsg': {'att_source': 'fsg', 'metrics': ['mean']}}),
     'ladder_bawtd': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean_bawtd')),
-    'ladder_mean': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean')),
+    # Default overstory CBH metric (the standard mean)
+    'ladder_mean': ('ladder', _LADDER),
+    'ladder_blend': ('ladder', _metric(_LADDER, 'conpyro_cbh_ovrstry', 'mean_blend')),
 }
 
 
@@ -364,9 +379,12 @@ def exports(tmp_path_factory):
 
 @pytest.mark.slow
 def test_cbh_mean_moves_the_sapling_ladder_gap_only_with_ladder_processing(exports, run_conpyro_module, tmp_path):
-    """The overstory CBH weighting sets the limiting sapling ladder gap; the input FSG is the same for both runs."""
-    (bawtd, trees), (mean, _) = exports('ladder_bawtd'), exports('ladder_mean')
+    """The overstory CBH weighting sets the limiting sapling ladder gap; the input FSG is the same for all runs."""
+    # ladder_mean leaves the overstory CBH at its default metric, the standard mean
+    assert pipeline.default_conpyro_dict['stand_attributes']['conpyro_cbh_ovrstry']['metrics'] == ['mean']
+    (bawtd, trees), (mean, _), (blend, _) = exports('ladder_bawtd'), exports('ladder_mean'), exports('ladder_blend')
     assert _differing_columns(bawtd, mean) == ['cbh_ovrstry']
+    assert _differing_columns(bawtd, blend) == ['cbh_ovrstry']
     saplings = trees.loc[trees['tree_density_source_table'].eq('sapling_1.csv')]
     assert saplings['plot_id'].tolist() == [_LADDER_PLOT]
 
@@ -378,34 +396,45 @@ def test_cbh_mean_moves_the_sapling_ladder_gap_only_with_ladder_processing(expor
     assert np.isnan(ladder_row['ht_midstry_dead'])
     input_fsg = ladder_row['fsg']
     assert _by_plot(mean).loc[_LADDER_PLOT, 'fsg'] == input_fsg
+    assert _by_plot(blend).loc[_LADDER_PLOT, 'fsg'] == input_fsg
 
     crown_midpoint = _SAPLING['cbh'] + (_SAPLING['ht'] - _SAPLING['cbh']) / 2
+    overstory_cbh = {label: _expected_mean(trees, 'tree_cbh', weight, lower=_SAPLING_DBH_LIMIT)[_LADDER_PLOT]
+                     for label, weight in (('bawtd', 'tree_ba_ha'), ('mean', 'tree_dens_ha'))}
+    # The blend is the average of the two overstory CBH means
+    overstory_cbh['blend'] = (overstory_cbh['bawtd'] + overstory_cbh['mean']) / 2
     expected_fsg = {}
-    for label, export, weight in (('bawtd', bawtd, 'tree_ba_ha'), ('mean', mean, 'tree_dens_ha')):
-        cbh = _expected_mean(trees, 'tree_cbh', weight, lower=_SAPLING_DBH_LIMIT)
-        assert _by_plot(export).loc[_LADDER_PLOT, 'cbh_ovrstry'] == pytest.approx(cbh[_LADDER_PLOT], rel=1e-9)
-        gap = cbh[_LADDER_PLOT] - crown_midpoint
+    for label, export in (('bawtd', bawtd), ('mean', mean), ('blend', blend)):
+        cbh = overstory_cbh[label]
+        assert _by_plot(export).loc[_LADDER_PLOT, 'cbh_ovrstry'] == pytest.approx(cbh, rel=1e-9)
+        gap = cbh - crown_midpoint
         assert 0.5 < gap < input_fsg  # the sapling gap is the limiting gap and above ConPyro's 0.5 m floor
         expected_fsg[label] = gap
     assert expected_fsg['mean'] < expected_fsg['bawtd'] - 1.0
+    assert expected_fsg['mean'] < expected_fsg['blend'] < expected_fsg['bawtd']
 
-    for process_ladder in (True, False):
+    for process_ladder in (False, True):
+        if process_ladder and not _HAS_CROWNING_API:
+            pytest.skip('the vendored ConPyro predates crowning_fsg; the ladder checks run once it is vendored again')
         returned = {
             label: _fire(run_conpyro_module, tmp_path / f'{label}_{process_ladder}', export, process_ladder)
-            for label, export in (('bawtd', bawtd), ('mean', mean))
+            for label, export in (('bawtd', bawtd), ('mean', mean), ('blend', blend))
         }
         for label, result in returned.items():
             plot = result.loc[_LADDER_PLOT]
+            # The returned fsg is the physical input FSG with or without ladder fuels (it also feeds in-stand wind)
+            assert plot['fsg'].tolist() == pytest.approx([input_fsg] * len(_WINDS))
             if process_ladder:
-                assert plot['fsg_live_ladder'].tolist() == pytest.approx([expected_fsg[label]] * len(_WINDS))
+                # ConPyro rounds the ladder gaps to 0.01 m
+                gaps = [expected_fsg[label]] * len(_WINDS)
+                assert plot['crowning_fsg'].tolist() == pytest.approx(gaps, abs=0.005)
+                assert plot['fsg_live_ladder'].tolist() == pytest.approx(gaps, abs=0.005)
                 assert plot['fsg_dead_ladder'].isna().all()
-                assert plot['fsg'].tolist() == pytest.approx([expected_fsg[label]] * len(_WINDS))
-            else:
-                assert plot['fsg'].tolist() == pytest.approx([input_fsg] * len(_WINDS))
         if not process_ladder:
             # Without ladder fuels ConPyro does not read the overstory CBH: every calculated metric agrees
             calculated = _calculated_columns(returned['bawtd'], bawtd)
-            pd.testing.assert_frame_equal(returned['bawtd'][calculated], returned['mean'][calculated])
+            for label in ('mean', 'blend'):
+                pd.testing.assert_frame_equal(returned['bawtd'][calculated], returned[label][calculated])
 
 
 @pytest.mark.slow
@@ -424,9 +453,27 @@ def test_midstory_cbd_mean_changes_the_export_but_not_the_fire_metrics(exports, 
     calculated = _calculated_columns(first, bawtd)
     assert {'cfo_prob', 'cros', 'cac', 'hros', 'hfi', 'fire_type', 'fsg_live_ladder'} <= set(calculated)
     pd.testing.assert_frame_equal(first[calculated], second[calculated])
-    # Ladder fuels were processed: populated midstory crowns lowered the returned FSG of some plots
     exported_fsg = _by_plot(bawtd)['fsg'].reindex(first.index.get_level_values('plot_id')).to_numpy()
-    assert (first['fsg'].to_numpy() < exported_fsg - 1e-6).any()
+    if _HAS_CROWNING_API:
+        # Ladder fuels were processed: a populated live midstory either lowers the crowning FSG or, outside ConPyro's
+        # sapling domain (saplings taller than 10 m or loads below 0.1 kg/m2 here), leaves it unknown; fsg stays
+        # the physical input
+        loaded = _by_plot(bawtd)['cfl_midstry'].gt(0).reindex(first.index.get_level_values('plot_id')).to_numpy()
+        gap = first['crowning_fsg'].to_numpy()
+        assert loaded.any()
+        assert (np.isnan(gap[loaded]) | (gap[loaded] < exported_fsg[loaded] - 1e-6)).all()
+        assert first['fsg'].to_numpy() == pytest.approx(exported_fsg)
+        # Forest plots whose sampled trees put no stem in the class export a zero load (an absent cohort), so they
+        # keep their crown fire predictions: the crowning gap is the input FSG
+        export = _by_plot(bawtd)
+        empty = export['surface_fuel_type'].eq('forest') & export['cfl_midstry'].eq(0)
+        rows = first.index.get_level_values('plot_id').isin(export.index[empty])
+        assert empty.sum() >= 5
+        assert np.isfinite(first.loc[rows, 'cfo_prob']).all()
+        assert first.loc[rows, 'crowning_fsg'].to_numpy() == pytest.approx(exported_fsg[rows])
+    else:
+        # Older ConPyro releases returned the ladder gap as fsg: populated midstory crowns lowered it for some plots
+        assert (first['fsg'].to_numpy() < exported_fsg - 1e-6).any()
     assert _by_plot(bawtd).loc[changed[changed].index, 'cfl_midstry'].gt(0).all()
 
 
@@ -461,11 +508,12 @@ def test_overstory_cbd_mean_changes_crown_rate_of_spread_and_active_crowning(exp
 
 @pytest.mark.slow
 @pytest.mark.parametrize('pair, source, minimum', [
-    (('base', 'fsg_mean'), 'tree_cbh', 15),
+    # BA-weighted, standard, and the default blend of the CBH-proxy FSG
+    (('fsg_bawtd', 'fsg_mean', 'base'), 'tree_cbh', 15),
     (('tree_fsg_bawtd', 'tree_fsg_mean'), 'tree_fsg', 15),
 ])
 def test_fsg_mean_changes_crown_fire_initiation(exports, run_conpyro_module, tmp_path, pair, source, minimum):
-    """Both the CBH-proxy FSG default and a tree FSG entry move cfo_prob with the weighting."""
+    """Both the CBH-proxy FSG and a tree FSG entry move cfo_prob with the weighting; the blend lies between."""
     (bawtd, trees), (mean, _) = exports(pair[0]), exports(pair[1])
     assert _differing_columns(bawtd, mean) == ['fsg']
     for export, weight in ((bawtd, 'tree_ba_ha'), (mean, 'tree_dens_ha')):
@@ -487,6 +535,18 @@ def test_fsg_mean_changes_crown_fire_initiation(exports, run_conpyro_module, tmp
     # A lower fuel strata gap never lowers the crown fire initiation probability
     direction = changed.reindex(first.index.get_level_values('plot_id')[rows]).to_numpy()
     assert (delta_prob.to_numpy() * direction <= 1e-12).all()
+
+    if len(pair) == 3:
+        # The default blend: the average of the two derived means, with cfo_prob between those of the two weightings
+        blend, _ = exports(pair[2])
+        assert _differing_columns(bawtd, blend) == ['fsg']
+        expected = (_expected_mean(trees, source, 'tree_ba_ha') + _expected_mean(trees, source, 'tree_dens_ha')) / 2
+        _assert_export_matches(blend, 'fsg', expected, minimum)
+        third = _fire(run_conpyro_module, tmp_path / 'blend', blend)
+        low = np.minimum(first['cfo_prob'], second['cfo_prob'])
+        high = np.maximum(first['cfo_prob'], second['cfo_prob'])
+        assert ((third['cfo_prob'] >= low - 1e-12) & (third['cfo_prob'] <= high + 1e-12)).all()
+        assert (third.loc[rows, 'cfo_prob'] - first.loc[rows, 'cfo_prob']).abs().max() > 0
 
 
 @pytest.mark.slow
