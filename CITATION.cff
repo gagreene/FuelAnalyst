@@ -44,10 +44,8 @@ authors:
     affiliation: "Natural Resources Canada - Canadian Forest Service; Simon Fraser University"
     orcid: "https://orcid.org/0000-0002-8917-8694"
 version: "0.6.0"
-date-released: "2026-12-05"
-license:
-  - Apache-2.0
-  - MIT
+date-released: "2026-12-15"
+license: Apache-2.0
 repository-code: "https://github.com/gagreene/FuelAnalyst"
 keywords:
   - forest inventory
